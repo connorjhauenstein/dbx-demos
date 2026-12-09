@@ -1,0 +1,158 @@
+bundle:
+  name: lakehouse-cost-explorer
+
+include:
+  - customers/*.yml
+
+# Deploy a runtime-only staging folder (npm run deploy:stage) instead of the full source tree:
+# the full dev install (~1,400 packages) exceeds Databricks Apps' npm install window.
+sync:
+  include:
+    - .deploy/**
+
+variables:
+  catalog:
+    description: Existing Unity Catalog catalog for the app's tables (the bundle creates the schema in it)
+  schema:
+    description: Schema the bundle creates for the app's tables (cost_lines, cost_reconcile, cost_names, cost_inflight)
+    default: cost_explorer
+  sql_warehouse_id:
+    description: SQL warehouse the app queries on (a serverless 2X-Small is enough; larger sizes measured ~16% faster for 3x DBU)
+  workspace_ids:
+    description: '"*" for the whole account, or comma-separated workspace ids'
+  backfill_days:
+    description: Days the materialized refresh job loads when its tables are empty. Keep it at least twice max_lookback_days, because the Overview compares each range with the equal-length period before it.
+    default: "180"
+  hierarchy_levels:
+    description: JSON array of tag keys, top level first, e.g. ["cost_function","cost_service"]
+    default: "[]"
+  tag_aliases:
+    description: JSON object of alternate tag key spellings per level, e.g. {"cost_function":["costFunction"]}
+    default: "{}"
+  warehouse_split_chain:
+    description: JSON array for splitting shared warehouses; [] = levels, @@dbt_model_name, client_application, executed_by
+    default: "[]"
+  price_basis:
+    description: list | net
+    default: list
+  discount_pct:
+    description: Contract discount used when price_basis is net (0-100)
+    default: "0"
+  storage_usd_per_gb_month:
+    description: Cloud storage price used for per-table storage cost
+    default: "0.023"
+  default_lookback_days:
+    default: "30"
+  max_lookback_days:
+    default: "90"
+  cache_ttl_seconds:
+    description: Query result cache TTL; billing lags by hours, so an hour costs no freshness
+    default: "3600"
+  prewarm_interval_minutes:
+    description: Re-warm the default views every N minutes (0 = once at startup). Each cycle keeps the warehouse up until auto-stop.
+    default: "0"
+  prewarm_at_minute:
+    description: Re-warm the app's cache at this minute past every hour (0-59; -1 = off). Set it a few minutes after the refresh job (default :05) so the warehouse is already awake.
+    default: "-1"
+  theme:
+    description: Brand overlay name registered in client/src/theme/brands/index.ts
+    default: databricks
+  app_title:
+    default: Lakehouse Cost Explorer
+  refresh_cron:
+    description: Quartz cron for the refresh job that writes the cost tables the app reads; default is five past every hour
+    default: "0 5 * * * ?"
+  auth_mode:
+    description: sp = the app's service principal runs queries (standalone app); obo = each signed-in user (app spaces)
+    default: sp
+
+resources:
+  schemas:
+    tables:
+      catalog_name: ${var.catalog}
+      name: ${var.schema}
+      comment: Cost tables for Lakehouse Cost Explorer, written by the refresh job (lakehouse-cost-explorer-refresh)
+      # The stored history takes a while to rebuild; never drop it with `bundle destroy`.
+      lifecycle:
+        prevent_destroy: true
+
+  # The app reads tables this job writes (deploy.sh stages them for ${var.catalog}.${var.schema}).
+  jobs:
+    refresh_cost_lines:
+      name: lakehouse-cost-explorer-refresh
+      max_concurrent_runs: 1
+      # Rebuild more history (after changing the hierarchy or cost logic):
+      #   databricks bundle run refresh_cost_lines -t <you> -p <profile> --params refresh_days=180
+      parameters:
+        - name: refresh_days
+          default: "3"
+      schedule:
+        quartz_cron_expression: ${var.refresh_cron}
+        timezone_id: UTC
+        pause_status: UNPAUSED
+      tasks:
+        - task_key: refresh
+          sql_task:
+            warehouse_id: ${var.sql_warehouse_id}
+            file:
+              path: ./.deploy/jobs/refresh_cost_lines.sql
+            # The first run (empty tables) loads backfill_days; later runs replace the last refresh_days.
+            parameters:
+              workspace_ids: ${var.workspace_ids}
+              discount_pct: "0"
+              hierarchy_levels: ${var.hierarchy_levels}
+              tag_aliases: ${var.tag_aliases}
+              warehouse_split_chain: ${var.warehouse_split_chain}
+              path_json: "[]"
+              product: ""
+              backfill_days: ${var.backfill_days}
+              refresh_days: "{{job.parameters.refresh_days}}"
+  apps:
+    app:
+      name: lakehouse-cost-explorer
+      description: Hierarchical cost drill-down over Databricks system tables
+      # Space vs standalone is set per target: standalone targets add the sql-warehouse resource (SP mode);
+      # App Space targets set only `space` (apps in a space inherit its scopes and cannot declare resources).
+      source_code_path: ./.deploy
+      lifecycle:
+        started: true
+      config:
+        # Run node directly: the app runtime's PATH can lack npm ("executable file not found"), and the bundle has no deps.
+        command: ["node", "--env-file-if-exists=./.env", "./dist/server.js"]
+        env:
+          - name: NODE_ENV
+            value: production
+          - name: DATABRICKS_WAREHOUSE_ID
+            value: ${var.sql_warehouse_id}
+          - name: CE_AUTH_MODE
+            value: ${var.auth_mode}
+          - name: CE_WORKSPACE_IDS
+            value: ${var.workspace_ids}
+          - name: CE_HIERARCHY_LEVELS
+            value: ${var.hierarchy_levels}
+          - name: CE_TAG_ALIASES
+            value: ${var.tag_aliases}
+          - name: CE_WAREHOUSE_SPLIT_CHAIN
+            value: ${var.warehouse_split_chain}
+          - name: CE_PRICE_BASIS
+            value: ${var.price_basis}
+          - name: CE_DISCOUNT_PCT
+            value: ${var.discount_pct}
+          - name: CE_STORAGE_USD_PER_GB_MONTH
+            value: ${var.storage_usd_per_gb_month}
+          - name: CE_DEFAULT_LOOKBACK_DAYS
+            value: ${var.default_lookback_days}
+          - name: CE_MAX_LOOKBACK_DAYS
+            value: ${var.max_lookback_days}
+          - name: CE_CACHE_TTL_SECONDS
+            value: ${var.cache_ttl_seconds}
+          - name: CE_PREWARM_INTERVAL_MINUTES
+            value: ${var.prewarm_interval_minutes}
+          - name: CE_PREWARM_AT_MINUTE
+            value: ${var.prewarm_at_minute}
+          - name: CE_THEME
+            value: ${var.theme}
+          - name: CE_APP_TITLE
+            value: ${var.app_title}
+
+# Deployment targets live in customers/*.yml (included above). Start from customers/example.yml.
