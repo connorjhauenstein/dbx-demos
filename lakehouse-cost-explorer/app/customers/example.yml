@@ -1,0 +1,72 @@
+# ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Lakehouse Cost Explorer: deployment config.
+#
+#   1. Copy this file to customers/<you>.yml (git ignores it) and rename the target below from `example` to <you>.
+#   2. Fill in every REQUIRED value. Everything else has a sensible default; change it only if you need to.
+#   3. From the repo root:  ./deploy.sh <you> <cli-profile>
+#
+# This one file drives everything: the bundle (app, refresh job, tables schema) and Terraform (grants) both read it.
+# For an app inside an App Space, start from example-app-space.yml instead.
+# ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+targets:
+  example:
+    workspace:
+      host: "REQUIRED: https://<your-workspace>.cloud.databricks.com"
+
+    variables:
+      # ── REQUIRED ─────────────────────────────────────────────────────────────────────────────────────────────────
+      catalog: "REQUIRED: an existing catalog; the bundle creates the schema below in it"
+      sql_warehouse_id: "REQUIRED: SQL warehouse id (databricks warehouses list). The app and the refresh job run on it. To have the bundle create one, see the bottom of this file"
+      workspace_ids: "REQUIRED: comma-separated workspace ids to report on, or * for the whole account"
+
+      # ── Where the app's tables go ───────────────────────────────────────────────────────────────────────────────────
+      schema: cost_explorer                    # created by the bundle, in `catalog`
+
+      # ── How costs are grouped (your tag keys, top level first) ────────────────────────────────────────────────────────
+      hierarchy_levels: '["cost_function","cost_service"]'
+      tag_aliases: '{"cost_function":["costFunction","CostFunction"]}'   # other spellings of the same tag key
+      warehouse_split_chain: "[]"              # [] = split shared warehouses by the levels, then dbt model, client, user
+
+      # ── Pricing ─────────────────────────────────────────────────────────────────────────────────────────────────────
+      price_basis: list                        # what the app opens on: list | net (users can switch)
+      discount_pct: "0"                        # contract prices come from system.billing.account_prices automatically; this flat %
+                                               # covers only SKUs that table has no price for (0 = none). docs/ADOPTING.md, Pricing
+      storage_usd_per_gb_month: "0.023"        # S3 list price; storage is an estimate (docs/AWS_STORAGE_COSTS.md)
+
+      # ── Refresh and speed ───────────────────────────────────────────────────────────────────────────────────────────
+      refresh_cron: "0 5 * * * ?"              # five past every hour (Quartz); "0 5 0/3 * * ?" (every 3 h) costs about a third
+      prewarm_at_minute: "12"                  # re-warm the app's cache at :12, while the warehouse is still up from the job
+      cache_ttl_seconds: "7200"
+
+      # ── Look ────────────────────────────────────────────────────────────────────────────────────────────────────────
+      theme: databricks                        # a brand in client/src/theme/brands/
+      app_title: Lakehouse Cost Explorer
+
+    resources:
+      apps:
+        app:
+          resources:
+            - name: sql-warehouse              # gives the app's service principal CAN USE on the warehouse
+              sql_warehouse:
+                id: ${var.sql_warehouse_id}
+                permission: CAN_USE
+
+      # ── Optional ────────────────────────────────────────────────────────────────────────────────────────────────────
+      # Email on refresh failure, and/or run the refresh as a service principal instead of the deployer:
+      # jobs:
+      #   refresh_cost_lines:
+      #     email_notifications:
+      #       on_failure: ["finops@example.com"]
+      #     run_as:
+      #       service_principal_name: "<application id>"
+      #
+      # Have the bundle create the warehouse: uncomment this, and set sql_warehouse_id above to
+      # "${resources.sql_warehouses.cost_explorer.id}".
+      # sql_warehouses:
+      #   cost_explorer:
+      #     name: lakehouse-cost-explorer
+      #     cluster_size: 2X-Small
+      #     enable_serverless_compute: true
+      #     warehouse_type: PRO
+      #     max_num_clusters: 1
+      #     auto_stop_mins: 10

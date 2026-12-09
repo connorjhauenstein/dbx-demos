@@ -1,0 +1,31 @@
+name: lakehouse-cost-explorer
+
+on:
+  push:
+    branches: [main]
+    paths: ["lakehouse-cost-explorer/**", ".github/workflows/lakehouse-cost-explorer.yml"]
+  pull_request:
+    paths: ["lakehouse-cost-explorer/**", ".github/workflows/lakehouse-cost-explorer.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: lakehouse-cost-explorer/app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: lakehouse-cost-explorer/app/package-lock.json
+      - run: npm ci
+      - name: Typecheck (server and client)
+        run: npm run typecheck
+      - name: AppKit lint rules
+        run: npm run lint:ast-grep
+      - name: Generated SQL in config/queries is current
+        run: npm run queries:check
+      - name: Unit tests
+        run: npm run test:unit

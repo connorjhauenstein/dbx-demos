@@ -1,0 +1,78 @@
+/* The app's palette: the only place colors are defined (tools/lint-tokens.ts). A neutral, data-tool
+   look. Purple is reserved for the logo. Data is drawn in blues; status colors keep one meaning
+   everywhere: green = good / matches, amber = needs attention, red = wrong or failed, grey = neutral. */
+:root {
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-code: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  --brand: #762eeb;            /* logo only */
+
+  --bg: #f8f8fa;
+  --panel: #ffffff;
+  --sunken: #f4f4f6;
+  --hover: #fafafb;
+  --nav-hover: #ececef;
+  --line: #ebebee;             /* panel edges */
+  --line-soft: #f1f1f3;        /* rules inside panels (table rows, tile dividers) */
+  --line-strong: #dcdce1;      /* control edges */
+  --ink: #27272a;              /* 14.9:1 on white */
+  --ink-2: #52525b;            /* 7.7:1 */
+  --ink-3: #6b6b74;            /* 5.3:1 on white, 5.0:1 on --bg, 4.8:1 on --sunken: muted text stays AA */
+  --ink-4: #a1a1aa;            /* decoration only (separators, empty values), never body text */
+  --on-ink: #ffffff;           /* text on an --ink background */
+  --focus: #71717a;
+  --scrim: rgba(24, 24, 27, 0.25);
+  --shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.04);
+  --shadow: 0 6px 20px rgba(24, 24, 27, 0.08), 0 1px 3px rgba(24, 24, 27, 0.05);
+
+  --amber: #b45309;   --amber-dot: #f59e0b;  --amber-bg: #fef8ec;  --amber-line: #fde3b3;
+  --green: #15803d;   --green-dot: #22c55e;  --green-bg: #effaf3;  --green-line: #c4ecd2;
+  --red: #b91c1c;     --red-dot: #ef4444;    --red-bg: #fdf1f1;    --red-line: #f7cccc;
+  --grey: #52525b;    --grey-dot: #a1a1aa;   --grey-bg: #f4f4f5;   --grey-line: #e4e4e7;
+
+  /* data: one blue for a single series, a dark-to-light blue ramp for groups, grey for "Other" */
+  --data: #3b82f6;             /* 3.7:1 on white: enough for bars (graphics need 3:1) */
+  --data-track: #f0f0f3;
+  --chart-1: #1e40af;
+  --chart-2: #2563eb;
+  --chart-3: #3b82f6;
+  --chart-4: #60a5fa;
+  --chart-5: #93c5fd;
+  --chart-6: #bfdbfe;
+  --chart-other: #a1a1aa;
+}
+
+.dark {
+  --bg: #111113;
+  --panel: #18181b;
+  --sunken: #1e1e22;
+  --hover: #1c1c20;
+  --nav-hover: #24242a;
+  --line: #28282e;
+  --line-soft: #222227;
+  --line-strong: #34343b;
+  --ink: #ececee;
+  --ink-2: #c4c4c9;
+  --ink-3: #9d9da6;
+  --ink-4: #6b6b74;
+  --on-ink: #18181b;
+  --focus: #9d9da6;
+  --scrim: rgba(0, 0, 0, 0.5);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+
+  --amber: #fbbf24;   --amber-dot: #f59e0b;  --amber-bg: #2a2110;  --amber-line: #4a3a14;
+  --green: #4ade80;   --green-dot: #22c55e;  --green-bg: #0f2418;  --green-line: #1d4a2e;
+  --red: #f87171;     --red-dot: #ef4444;    --red-bg: #2a1213;    --red-line: #4f2224;
+  --grey: #a1a1aa;    --grey-dot: #71717a;   --grey-bg: #232327;   --grey-line: #2e2e33;
+
+  --data: #60a5fa;
+  --data-track: #26262b;
+  --chart-1: #bfdbfe;
+  --chart-2: #93c5fd;
+  --chart-3: #60a5fa;
+  --chart-4: #3b82f6;
+  --chart-5: #2563eb;
+  --chart-6: #1e40af;
+  --chart-other: #71717a;
+}

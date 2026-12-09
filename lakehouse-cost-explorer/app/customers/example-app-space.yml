@@ -1,0 +1,24 @@
+# Lakehouse Cost Explorer as a micro app inside an App Space (Beta), service-principal mode.
+# Same steps as example.yml: copy to customers/<you>.yml, rename the target, fill in the REQUIRED values, then from the
+# repo root run ./deploy.sh <you> <cli-profile>. The bundle deploy step reports an error updating the app resource; that is
+# expected for apps in a space (docs/ADOPTING.md), and deploy.sh carries on.
+#
+# Apps in a space inherit the space's scopes and may only set name, description, space and resources, so this target
+# declares no app resources. Give the app's service principal CAN USE on the warehouse yourself; Terraform does the
+# Unity Catalog grants as usual.
+targets:
+  example-app-space:
+    workspace:
+      host: "REQUIRED: https://<your-workspace>.cloud.databricks.com"
+    variables:
+      catalog: "REQUIRED: an existing catalog; the bundle creates the schema `cost_explorer` in it"
+      sql_warehouse_id: "REQUIRED: SQL warehouse id (databricks warehouses list); the app and the refresh job both run on it"
+      workspace_ids: "REQUIRED: workspace id(s), or * for the whole account"
+      hierarchy_levels: '["cost_function","cost_service"]'
+      auth_mode: sp
+      prewarm_at_minute: "12"       # re-warm the app's cache at :12, on the warehouse the job just woke
+      cache_ttl_seconds: "7200"     # keep results across the whole hour between warm-ups
+    resources:
+      apps:
+        app:
+          space: "REQUIRED: name of your App Space"

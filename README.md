@@ -10,6 +10,7 @@ Databricks demo repository.
 | [metric-view-mcp](./metric-view-mcp) | MCP server that exposes only Unity Catalog metric views to agents (Claude, AI Playground, Agent Bricks), runs as the calling user, and deploys as a Databricks App with one bundle |
 | [agent-workshop-mastra](./agent-workshop-mastra) | TypeScript/Mastra agent as a Databricks App: OTel traces to UC tables, Prompt Registry, code-defined LLM judges, production monitoring, offline eval |
 | [genie-agents-as-code](./genie-agents-as-code) | Every Genie agent setting as readable files in git: a template, build to `serialized_space`, explode UI edits back to a reviewable diff, benchmarks shared by data source, offline + SQL tests, and CI gating on the Genie eval API |
+| [lakehouse-cost-explorer](./lakehouse-cost-explorer) | Cost attribution app over system tables: drill from your own tag hierarchy to jobs, pipelines, warehouse query slices and single queries, list vs discounted price, per-table cost, and a not-yet-billed estimate. One config file and `./deploy.sh` (Asset Bundles plus Terraform grants) |
 
 ## Ways to build an agent
 
