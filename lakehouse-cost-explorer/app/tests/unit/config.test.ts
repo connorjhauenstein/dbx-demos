@@ -7,7 +7,7 @@ describe('loadConfig', () => {
   it('applies defaults', () => {
     const c = loadConfig(BASE);
     expect(c).toMatchObject({
-      workspaceIds: ['123'], levels: [], priceBasis: 'list', discountPct: 0, storageUsdPerGbMonth: 0.023,
+      workspaceIds: ['123'], levels: [], discountPct: 0, tableOwnerTag: '',
       defaultLookbackDays: 30, maxLookbackDays: 90, theme: 'databricks', appTitle: 'Lakehouse Cost Explorer',
       workspaceHost: 'https://adb-1.azuredatabricks.net', servicePrincipalId: null,
       cacheTtlSeconds: 3600, prewarmIntervalMinutes: 0, authMode: 'sp',
@@ -48,7 +48,7 @@ describe('loadConfig', () => {
     [{ CE_WORKSPACE_IDS: '' }, /CE_WORKSPACE_IDS is required/],
     [{ CE_WORKSPACE_IDS: 'abc' }, /CE_WORKSPACE_IDS/],
     [{ CE_HIERARCHY_LEVELS: '[cost_function]' }, /CE_HIERARCHY_LEVELS is not valid JSON/],
-    [{ CE_HIERARCHY_LEVELS: '["a,b"]' }, /CE_HIERARCHY_LEVELS/],
+    [{ CE_HIERARCHY_LEVELS: '["a\\nb"]' }, /CE_HIERARCHY_LEVELS/],
     [{ CE_HIERARCHY_LEVELS: '["a"]', CE_TAG_ALIASES: '{"b":["c"]}' }, /"b" is not one of CE_HIERARCHY_LEVELS/],
     [{ CE_WAREHOUSE_SPLIT_CHAIN: '["warehouse_id"]' }, /CE_WAREHOUSE_SPLIT_CHAIN/],
     [{ CE_DISCOUNT_PCT: '150' }, /CE_DISCOUNT_PCT/],
@@ -104,5 +104,14 @@ describe('staged queries (a deployed app always reads the materialized tables)',
   it('rejects a missing or unknown marker and says how to restage', () => {
     expect(stagedQueriesMismatch(null)).toMatch(/npm run deploy:stage -- --mat-schema=<catalog\.schema>/);
     expect(stagedQueriesMismatch('live')).toMatch(/deploy:stage -- --mat-schema=/);
+  });
+});
+
+describe('tag keys', () => {
+  it('accepts prefixed keys such as data:cost_function, and commas or backslashes', () => {
+    const c = loadConfig({ ...BASE, CE_HIERARCHY_LEVELS: '["data:cost_function","data:cost_service"]', CE_TAG_ALIASES: '{"data:cost_function":["team,a\\\\b"]}' });
+    expect(c.levels.map((l) => l.key)).toEqual(['data:cost_function', 'data:cost_service']);
+    expect(c.levels[0].aliases).toEqual(['team,a\\b']);
+    expect(c.splitChain.slice(0, 2)).toEqual(['tag:data:cost_function', 'tag:data:cost_service']);
   });
 });

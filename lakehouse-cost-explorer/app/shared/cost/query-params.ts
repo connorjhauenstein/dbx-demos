@@ -20,7 +20,7 @@ const sql = marker;
 
 export type ParamConfig = {
   discountPct: number;
-  storageUsdPerGbMonth: number;
+  tableOwnerTag: string;
   queryParams: { workspace_ids: string; levels_json: string; split_chain_json: string };
 };
 export type ParamFilters = { from: string; to: string; ws: string; basis: 'list' | 'net' };
@@ -54,15 +54,21 @@ export function childQueryParams(cfg: ParamConfig, f: ParamFilters, s: ParamScop
 }
 
 export function tablesQueryParams(cfg: ParamConfig, f: ParamFilters) {
-  return { ...baseQueryParams(cfg, f), ...scopeQueryParams([], ''), storage_usd_per_gb_month: sql.double(cfg.storageUsdPerGbMonth) };
+  return { ...baseQueryParams(cfg, f), ...scopeQueryParams([], '') };
+}
+
+/** The Tables page list, which also shows each table's cost owner. */
+export function tablesListParams(cfg: ParamConfig, f: ParamFilters) {
+  return { ...tablesQueryParams(cfg, f), table_owner_tag: sql.string(cfg.tableOwnerTag) };
 }
 
 export function topResourcesParams(cfg: ParamConfig, f: ParamFilters, resourceType: 'warehouse' | 'job') {
   return { ...baseQueryParams(cfg, f), ...scopeQueryParams([], ''), resource_type: sql.string(resourceType) };
 }
 
-export type TopQueriesFilter = { warehouse_id: string; executed_by: string; split_key: string; search: string };
-export const NO_QUERY_FILTER: TopQueriesFilter = { warehouse_id: '', executed_by: '', split_key: '', search: '' };
+/** `status`: '' = any, else FINISHED / FAILED / CANCELED. */
+export type TopQueriesFilter = { warehouse_id: string; executed_by: string; split_key: string; search: string; status: string };
+export const NO_QUERY_FILTER: TopQueriesFilter = { warehouse_id: '', executed_by: '', split_key: '', search: '', status: '' };
 
 export function topQueriesParams(cfg: ParamConfig, f: ParamFilters, q: TopQueriesFilter) {
   return {
@@ -72,6 +78,7 @@ export function topQueriesParams(cfg: ParamConfig, f: ParamFilters, q: TopQuerie
     executed_by: sql.string(q.executed_by),
     split_key: sql.string(q.split_key),
     search: sql.string(q.search),
+    status: sql.string(q.status),
   };
 }
 

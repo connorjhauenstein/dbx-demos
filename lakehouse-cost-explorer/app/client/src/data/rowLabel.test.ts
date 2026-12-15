@@ -18,6 +18,10 @@ describe('describeRow', () => {
     expect(describeRow(wh, row('Idle'), 2)).toEqual({ text: 'Idle time' });
     expect(describeRow(wh, row('@@dbt_model_name: fct'), 2)).toEqual({ text: 'dbt model · fct' });
   });
+  it('says how a failed or cancelled run ended', () => {
+    expect(describeRow(job, row('123456', '123456', { result_state: 'ERROR' }), 2).note).toBe('failed (error)');
+    expect(describeRow(job, row('123457', '123457', { result_state: 'SUCCEEDED' }), 2).note).toBeUndefined();
+  });
   it('labels job children as runs', () => expect(describeRow(job, row('123456'), 2)).toEqual({ type: 'Run', text: '123456' }));
   it('leaves query rows (statement text) alone', () => expect(describeRow(split, row('s1', 'select 1'), 2)).toEqual({ type: 'Query', text: 'select 1' }));
   it('adds the driven-warehouse note for jobs that drove warehouse queries', () =>

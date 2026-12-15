@@ -47,8 +47,9 @@ wh_share AS (
     ON t.workspace_id = h.workspace_id AND t.warehouse_id = h.warehouse_id AND t.hr = h.hr AND t.tw > 0
   JOIN q_hour_weight q
     ON q.workspace_id = h.workspace_id AND q.warehouse_id = h.warehouse_id AND q.hr = h.hr
+  -- hours Databricks attributes at $0 in total (cached or metadata-only queries) use the estimate too, as Idle does
   LEFT JOIN native_wh_hour nw
-    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr
+    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr AND nw.usd > 0
   WHERE nw.hr IS NULL
   UNION ALL
   SELECT h.workspace_id, h.warehouse_id, h.hr, h.product, h.sku_name, n.statement_id, 'attributed', n.usd / greatest(h.hour_usd, nw.usd)

@@ -1,4 +1,3 @@
--- @param storage_usd_per_gb_month DOUBLE
 writes AS (
   SELECT DISTINCT
     lower(l.target_table_full_name) AS tbl,
@@ -113,6 +112,8 @@ mon_share AS (
   )
   GROUP BY tbl
 ),
+-- @include storage_cost
+,
 table_cost AS (
   SELECT a.tbl,
          coalesce(w.query_write_usd, 0) AS query_write_usd,
@@ -121,23 +122,18 @@ table_cost AS (
          coalesce(p.usd, 0) AS po_usd,
          coalesce(mo.usd, 0) AS monitoring_usd,
          coalesce(s.bytes, 0) / 1e9 AS gb,
-         coalesce(s.bytes, 0) / 1e9 * CAST(:storage_usd_per_gb_month AS DOUBLE)
-           * (datediff(DAY, CAST(:date_from AS DATE), CAST(:date_to AS DATE)) + 1) / 30 AS storage_usd,
+         coalesce(sc.usd, 0) AS storage_usd,
          coalesce(w.n_writers, 0) AS n_writers
-  -- Storage-only tables count too (large cold tables are often the costliest). table_metrics_history is
-  -- metastore-wide with no workspace_id, so storage-only tables are limited to catalogs the configured
-  -- workspaces write to or optimize in this range.
+  -- every table with a cost: writes, optimization, monitoring, or (once wired in) storage from the cloud bill
   FROM (
     SELECT tbl FROM w_agg
     UNION SELECT tbl FROM po_share
     UNION SELECT tbl FROM mon_share
-    UNION SELECT s.tbl FROM storage s
-      WHERE s.bytes > 0
-        AND split_part(s.tbl, '.', 1) IN (
-          SELECT split_part(tbl, '.', 1) FROM writes UNION SELECT split_part(tbl, '.', 1) FROM po_tbl)
+    UNION SELECT tbl FROM storage_cost
   ) a
   LEFT JOIN w_agg w ON w.tbl = a.tbl
   LEFT JOIN po_share p ON p.tbl = a.tbl
   LEFT JOIN mon_share mo ON mo.tbl = a.tbl
   LEFT JOIN storage s ON s.tbl = a.tbl
+  LEFT JOIN storage_cost sc ON sc.tbl = a.tbl
 )

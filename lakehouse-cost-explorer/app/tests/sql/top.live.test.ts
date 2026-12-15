@@ -9,7 +9,7 @@ const run = (key: string, extra: Record<string, string>, overrides: Record<strin
   runSql(readFileSync(join(OUT_DIR, `${key}.sql`), 'utf8'),
     [...devParams(overrides), ...Object.entries(extra).map(([name, value]) => ({ name, value, type: 'STRING' as const }))]);
 
-const NO_FILTER = { warehouse_id: '', executed_by: '', split_key: '', search: '' };
+const NO_FILTER = { warehouse_id: '', executed_by: '', split_key: '', search: '', status: '' };
 const KINDS = ['dbt', 'dashboard', 'genie', 'sql_editor', 'notebook', 'job', 'other'];
 
 describe('top_queries', () => {

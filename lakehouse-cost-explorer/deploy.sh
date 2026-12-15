@@ -50,7 +50,8 @@ databricks bundle deploy -t "$target" -p "$profile"
 
 step "Granting the app's service principal access (Terraform)"
 cd "$root/terraform"
-terraform init -input=false > /dev/null
+# init once (it needs the Terraform registry); later runs reuse the installed provider
+[ -d .terraform/providers ] || terraform init -input=false > /dev/null
 terraform workspace select -or-create "$target" > /dev/null   # one state per target
 terraform apply -input=false ${AUTO_APPROVE:+-auto-approve} \
   -var "profile=$profile" -var "tables_schema=$tables_schema" -var "app_name=$app_name" ${GRANT_TO:+-var "principal=$GRANT_TO"}

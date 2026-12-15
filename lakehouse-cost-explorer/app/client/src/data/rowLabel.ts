@@ -3,6 +3,8 @@ import type { ChildRow, NodeRef } from './nodes';
 import { dbus, usd } from '../lib/format';
 
 /** `tail` ("…ec70") follows a resolved name so same-named resources (two "Serverless Starter Warehouse"s) stay distinct; `hint` is shown on hover. */
+const RUN_STATE: Record<string, string> = { FAILED: 'failed', ERROR: 'failed (error)', TIMED_OUT: 'timed out', CANCELLED: 'cancelled' };
+
 export type RowDescription = { type?: string; text: string; tail?: string; hint?: string; note?: string };
 
 const resourceRow = (row: ChildRow, note?: string): RowDescription => {
@@ -29,7 +31,10 @@ export function describeRow(parent: NodeRef, row: ChildRow, levelCount: number):
       return resourceRow(row, note);
     case 'resource':
       if (parent.resourceType === 'warehouse') return { text: labelForSplitKey(row.key).label };
-      if (parent.resourceType === 'job') return { type: 'Run', ...runLabel(row.label, row.raw.first_hr) };
+      if (parent.resourceType === 'job') {
+        const ended = RUN_STATE[String((row.raw.result_state as string | null) ?? '')];
+        return { type: 'Run', ...runLabel(row.label, row.raw.first_hr), ...(ended ? { note: ended } : {}) };
+      }
       // other resources split by SKU (see cost_lines child_id)
       return { type: 'SKU', ...skuLabel(row.label), hint: row.label };
     case 'split':

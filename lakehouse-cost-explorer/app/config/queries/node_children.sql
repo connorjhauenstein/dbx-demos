@@ -171,8 +171,9 @@ wh_share AS (
     ON t.workspace_id = h.workspace_id AND t.warehouse_id = h.warehouse_id AND t.hr = h.hr AND t.tw > 0
   JOIN q_hour_weight q
     ON q.workspace_id = h.workspace_id AND q.warehouse_id = h.warehouse_id AND q.hr = h.hr
+  -- hours Databricks attributes at $0 in total (cached or metadata-only queries) use the estimate too, as Idle does
   LEFT JOIN native_wh_hour nw
-    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr
+    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr AND nw.usd > 0
   WHERE nw.hr IS NULL
   UNION ALL
   SELECT h.workspace_id, h.warehouse_id, h.hr, h.product, h.sku_name, n.statement_id, 'attributed', n.usd / greatest(h.hour_usd, nw.usd)
@@ -214,14 +215,26 @@ cost_lines_list AS (
   FROM (
     SELECT
       b.workspace_id, b.usage_date, b.hr, b.product,
-      CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
-           WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
-           WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
-           WHEN b.md.app_id IS NOT NULL THEN 'app'
-           WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
-           WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
-           ELSE 'product' END AS resource_type,
-      coalesce(b.md.job_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id, b.md.notebook_id, b.product) AS resource_id,
+      -- Which resource a billing row is for (with m_resource_id): the first id billing records, in this order. Adding a product
+-- with its own id = one line here and in m_resource_id (then rebuild the stored history). No id: one line per product.
+CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
+     WHEN b.md.warehouse_id IS NOT NULL THEN 'warehouse'
+     WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
+     WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
+     WHEN b.md.app_id IS NOT NULL THEN 'app'
+     WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
+     WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
+     WHEN b.md.project_id IS NOT NULL THEN 'lakebase'
+     WHEN b.md.genie IS NOT NULL THEN 'genie'
+     WHEN b.md.ai_runtime_workload_id IS NOT NULL THEN 'ai_runtime'
+     WHEN b.md.table_id IS NOT NULL THEN 'table'
+     WHEN b.md.schema_id IS NOT NULL THEN 'schema'
+     WHEN b.md.catalog_id IS NOT NULL THEN 'catalog'
+     ELSE 'product' END AS resource_type,
+      -- The id that goes with m_resource_type (same order). Genie: the agent, else the surface (GENIE_CODE, GENIE_ONE, ...).
+coalesce(b.md.job_id, b.md.warehouse_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id,
+         b.md.notebook_id, b.md.project_id, b.md.genie.agent_id, b.md.genie.surface, b.md.ai_runtime_workload_id,
+         b.md.table_id, b.md.schema_id, b.md.catalog_id, b.product) AS resource_id,
       coalesce(b.md.job_run_id, b.sku_name) AS child_id,
       CAST(NULL AS STRING) AS statement_id,
       CAST(NULL AS STRING) AS driving_job_id,
@@ -351,6 +364,18 @@ in_scope AS (
     AND (:sku = '' OR coalesce(sku_name, '') = :sku)
 )
 ,
+-- How each job run ended (system.lakeflow.job_run_timeline: one row per run, its final state). Deployed apps read the
+-- refresh job's copy (job_runs_mat).
+job_runs AS (
+  SELECT workspace_id, CAST(job_id AS STRING) AS job_id, CAST(run_id AS STRING) AS run_id,
+         max_by(result_state, period_end_time) AS result_state, max_by(termination_code, period_end_time) AS termination_code,
+         min(period_start_time) AS run_start, max(period_end_time) AS run_end
+  FROM system.lakeflow.job_run_timeline
+  WHERE period_start_time >= date_sub(CAST(:date_from AS DATE), 2)
+    AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))
+  GROUP BY 1, 2, 3
+)
+,
 kids AS (
   SELECT child_id, sum(usd) AS usd, sum(dbus) AS dbus, count(DISTINCT statement_id) AS n, min(hr) AS first_hr
   FROM in_scope
@@ -358,9 +383,13 @@ kids AS (
   GROUP BY child_id
 ),
 ranked AS (SELECT *, row_number() OVER (ORDER BY usd DESC) AS rn FROM kids)
-SELECT child_id AS key, child_id AS label, usd, dbus, n, CAST(first_hr AS STRING) AS first_hr FROM ranked WHERE rn <= 200
+-- a job's children are its runs: say how each ended
+SELECT k.child_id AS key, k.child_id AS label, k.usd, k.dbus, k.n, CAST(k.first_hr AS STRING) AS first_hr, j.result_state
+FROM ranked k
+LEFT JOIN job_runs j ON :resource_type = 'job' AND j.workspace_id = :workspace_id AND j.run_id = k.child_id
+WHERE k.rn <= 200
 UNION ALL
-SELECT '__more__', concat('+ ', count(*), ' more'), sum(usd), sum(dbus), sum(n), CAST(NULL AS STRING)
+SELECT '__more__', concat('+ ', count(*), ' more'), sum(usd), sum(dbus), sum(n), CAST(NULL AS STRING), CAST(NULL AS STRING)
 FROM ranked WHERE rn > 200 HAVING count(*) > 0
 -- the capped remainder row always sorts last
 ORDER BY CASE WHEN key = '__more__' THEN 1 ELSE 0 END, usd DESC

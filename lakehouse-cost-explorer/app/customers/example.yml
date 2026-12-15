@@ -28,10 +28,9 @@ targets:
       warehouse_split_chain: "[]"              # [] = split shared warehouses by the levels, then dbt model, client, user
 
       # ── Pricing ─────────────────────────────────────────────────────────────────────────────────────────────────────
-      price_basis: list                        # what the app opens on: list | net (users can switch)
       discount_pct: "0"                        # contract prices come from system.billing.account_prices automatically; this flat %
                                                # covers only SKUs that table has no price for (0 = none). docs/ADOPTING.md, Pricing
-      storage_usd_per_gb_month: "0.023"        # S3 list price; storage is an estimate (docs/AWS_STORAGE_COSTS.md)
+      table_owner_tag: cost_owner              # Unity Catalog tag naming a table's cost owner (on the table or its schema)
 
       # ── Refresh and speed ───────────────────────────────────────────────────────────────────────────────────────────
       refresh_cron: "0 5 * * * ?"              # five past every hour (Quartz); "0 5 0/3 * * ?" (every 3 h) costs about a third

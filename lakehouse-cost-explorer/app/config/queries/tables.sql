@@ -8,7 +8,7 @@
 -- @param path_json STRING = []
 -- @param product STRING
 -- @param sku STRING
--- @param storage_usd_per_gb_month DOUBLE
+-- @param table_owner_tag STRING
 -- GENERATED from config/queries-src/tables.sql by tools/build-queries.ts. Do not edit.
 WITH
 -- Usage priced three ways, split alike by the allocation:
@@ -169,8 +169,9 @@ wh_share AS (
     ON t.workspace_id = h.workspace_id AND t.warehouse_id = h.warehouse_id AND t.hr = h.hr AND t.tw > 0
   JOIN q_hour_weight q
     ON q.workspace_id = h.workspace_id AND q.warehouse_id = h.warehouse_id AND q.hr = h.hr
+  -- hours Databricks attributes at $0 in total (cached or metadata-only queries) use the estimate too, as Idle does
   LEFT JOIN native_wh_hour nw
-    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr
+    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr AND nw.usd > 0
   WHERE nw.hr IS NULL
   UNION ALL
   SELECT h.workspace_id, h.warehouse_id, h.hr, h.product, h.sku_name, n.statement_id, 'attributed', n.usd / greatest(h.hour_usd, nw.usd)
@@ -212,14 +213,26 @@ cost_lines_list AS (
   FROM (
     SELECT
       b.workspace_id, b.usage_date, b.hr, b.product,
-      CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
-           WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
-           WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
-           WHEN b.md.app_id IS NOT NULL THEN 'app'
-           WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
-           WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
-           ELSE 'product' END AS resource_type,
-      coalesce(b.md.job_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id, b.md.notebook_id, b.product) AS resource_id,
+      -- Which resource a billing row is for (with m_resource_id): the first id billing records, in this order. Adding a product
+-- with its own id = one line here and in m_resource_id (then rebuild the stored history). No id: one line per product.
+CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
+     WHEN b.md.warehouse_id IS NOT NULL THEN 'warehouse'
+     WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
+     WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
+     WHEN b.md.app_id IS NOT NULL THEN 'app'
+     WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
+     WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
+     WHEN b.md.project_id IS NOT NULL THEN 'lakebase'
+     WHEN b.md.genie IS NOT NULL THEN 'genie'
+     WHEN b.md.ai_runtime_workload_id IS NOT NULL THEN 'ai_runtime'
+     WHEN b.md.table_id IS NOT NULL THEN 'table'
+     WHEN b.md.schema_id IS NOT NULL THEN 'schema'
+     WHEN b.md.catalog_id IS NOT NULL THEN 'catalog'
+     ELSE 'product' END AS resource_type,
+      -- The id that goes with m_resource_type (same order). Genie: the agent, else the surface (GENIE_CODE, GENIE_ONE, ...).
+coalesce(b.md.job_id, b.md.warehouse_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id,
+         b.md.notebook_id, b.md.project_id, b.md.genie.agent_id, b.md.genie.surface, b.md.ai_runtime_workload_id,
+         b.md.table_id, b.md.schema_id, b.md.catalog_id, b.product) AS resource_id,
       coalesce(b.md.job_run_id, b.sku_name) AS child_id,
       CAST(NULL AS STRING) AS statement_id,
       CAST(NULL AS STRING) AS driving_job_id,
@@ -463,6 +476,15 @@ mon_share AS (
   )
   GROUP BY tbl
 ),
+-- Real storage dollars per table, from the cloud bill. Empty until an AWS cost export is wired in
+-- (docs/AWS_STORAGE_COSTS.md): load CUR 2.0 into a table, then replace this SELECT with one that splits each
+-- bucket/prefix's S3 storage and request cost over the date range across the tables stored there, by size.
+-- Columns: tbl (lower-case catalog.schema.table) and usd (the range's total). The app shows a Storage column only when
+-- this returns cost.
+storage_cost AS (
+  SELECT CAST(NULL AS STRING) AS tbl, CAST(NULL AS DOUBLE) AS usd WHERE false
+)
+,
 table_cost AS (
   SELECT a.tbl,
          coalesce(w.query_write_usd, 0) AS query_write_usd,
@@ -471,25 +493,44 @@ table_cost AS (
          coalesce(p.usd, 0) AS po_usd,
          coalesce(mo.usd, 0) AS monitoring_usd,
          coalesce(s.bytes, 0) / 1e9 AS gb,
-         coalesce(s.bytes, 0) / 1e9 * CAST(:storage_usd_per_gb_month AS DOUBLE)
-           * (datediff(DAY, CAST(:date_from AS DATE), CAST(:date_to AS DATE)) + 1) / 30 AS storage_usd,
+         coalesce(sc.usd, 0) AS storage_usd,
          coalesce(w.n_writers, 0) AS n_writers
-  -- Storage-only tables count too (large cold tables are often the costliest). table_metrics_history is
-  -- metastore-wide with no workspace_id, so storage-only tables are limited to catalogs the configured
-  -- workspaces write to or optimize in this range.
+  -- every table with a cost: writes, optimization, monitoring, or (once wired in) storage from the cloud bill
   FROM (
     SELECT tbl FROM w_agg
     UNION SELECT tbl FROM po_share
     UNION SELECT tbl FROM mon_share
-    UNION SELECT s.tbl FROM storage s
-      WHERE s.bytes > 0
-        AND split_part(s.tbl, '.', 1) IN (
-          SELECT split_part(tbl, '.', 1) FROM writes UNION SELECT split_part(tbl, '.', 1) FROM po_tbl)
+    UNION SELECT tbl FROM storage_cost
   ) a
   LEFT JOIN w_agg w ON w.tbl = a.tbl
   LEFT JOIN po_share p ON p.tbl = a.tbl
   LEFT JOIN mon_share mo ON mo.tbl = a.tbl
   LEFT JOIN storage s ON s.tbl = a.tbl
+  LEFT JOIN storage_cost sc ON sc.tbl = a.tbl
+)
+,
+-- Who owns each table's cost: the `table_owner_tag` tag on the table, else on its schema, else its Unity Catalog owner.
+-- information_schema lists only what the reader may see, so deployed apps read the refresh job's copy (owners_mat).
+owners AS (
+  SELECT tbl,
+         coalesce(max(t_tag), max(s_tag), max(uc)) AS owner,
+         CASE WHEN max(t_tag) IS NOT NULL THEN 'table tag' WHEN max(s_tag) IS NOT NULL THEN 'schema tag' ELSE 'UC owner' END AS owner_source
+  FROM (
+    SELECT lower(concat_ws('.', catalog_name, schema_name, table_name)) AS tbl, tag_value AS t_tag, CAST(NULL AS STRING) AS s_tag, CAST(NULL AS STRING) AS uc
+    FROM system.information_schema.table_tags
+    WHERE :table_owner_tag <> '' AND lower(tag_name) = lower(:table_owner_tag)
+    UNION ALL
+    SELECT lower(concat_ws('.', m.catalog_name, m.schema_name, m.table_name)), NULL, s.tag_value, NULL
+    FROM (SELECT DISTINCT catalog_name, schema_name, table_name FROM system.storage.table_metrics_history WHERE snapshot_date >= current_date() - 30) m
+    JOIN system.information_schema.schema_tags s
+      ON s.catalog_name = m.catalog_name AND s.schema_name = m.schema_name
+    WHERE :table_owner_tag <> '' AND lower(s.tag_name) = lower(:table_owner_tag)
+    UNION ALL
+    SELECT lower(concat_ws('.', catalog_name, schema_name, table_name)), NULL, NULL, max_by(table_owner, snapshot_date)
+    FROM system.storage.table_metrics_history WHERE snapshot_date >= current_date() - 30
+    GROUP BY 1
+  )
+  GROUP BY tbl
 )
 ,
 ranked AS (
@@ -497,12 +538,13 @@ ranked AS (
          row_number() OVER (ORDER BY query_write_usd + job_write_usd + pipeline_write_usd + po_usd + monitoring_usd + storage_usd DESC) AS rn
   FROM table_cost
 )
-SELECT tbl AS key, tbl AS label, total_usd AS usd, query_write_usd, job_write_usd, pipeline_write_usd, po_usd, storage_usd, gb,
-       CAST(n_writers AS BIGINT) AS n_writers, monitoring_usd
-FROM ranked WHERE rn <= 200
+SELECT r.tbl AS key, r.tbl AS label, r.total_usd AS usd, r.query_write_usd, r.job_write_usd, r.pipeline_write_usd, r.po_usd, r.storage_usd, r.gb,
+       CAST(r.n_writers AS BIGINT) AS n_writers, r.monitoring_usd, o.owner, o.owner_source
+FROM ranked r LEFT JOIN owners o ON o.tbl = r.tbl WHERE r.rn <= 200
 UNION ALL
 SELECT '__more__', concat('+ ', count(*), ' more tables'), sum(total_usd), sum(query_write_usd), sum(job_write_usd),
-       sum(pipeline_write_usd), sum(po_usd), sum(storage_usd), sum(gb), CAST(NULL AS BIGINT), sum(monitoring_usd)
+       sum(pipeline_write_usd), sum(po_usd), sum(storage_usd), sum(gb), CAST(NULL AS BIGINT), sum(monitoring_usd),
+       CAST(NULL AS STRING), CAST(NULL AS STRING)
 FROM ranked WHERE rn > 200 HAVING count(*) > 0
 -- the capped remainder row always sorts last
 ORDER BY CASE WHEN key = '__more__' THEN 1 ELSE 0 END, usd DESC

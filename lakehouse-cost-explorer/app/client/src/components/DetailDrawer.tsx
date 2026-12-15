@@ -2,6 +2,7 @@ import { Fragment, isValidElement } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { Drawer } from './ui/kit';
 import { RunBy } from './RunBy';
+import { QueryStatus } from './QueriesTable';
 import type { ChildRow, NodeRef } from '../data/nodes';
 import { costSourceLabel, idTail, kindLabel, labelForSplitKey } from '../data/labels';
 import { dbus, usd } from '../lib/format';
@@ -17,8 +18,8 @@ export function leafLink(host: string, leaf: Leaf): { href: string; text: string
   return null;
 }
 
-const METHOD_ATTRIBUTED = 'Databricks attributes this query its active warehouse usage at list price (system.billing.attributed_cost). '
-  + "The rest of the warehouse's hour is shown as Idle, so lines still add up to the bill.";
+const METHOD_ATTRIBUTED = "Databricks attributes this query its share of the warehouse's active usage (system.billing.attributed_cost); "
+  + "the app charges that share of the hour's bill at your account's prices. The rest of the hour is shown as Idle, so lines still add up to the bill.";
 const METHOD = "A warehouse-hour's billed cost is charged to its queries only for the time they were executing (overlapping queries count once), "
   + "split between them by compute (task time). The rest of the hour is shown as Idle. It is an estimate: billing records the warehouse, not individual queries.";
 
@@ -35,6 +36,8 @@ export function DetailDrawer({ leaf, host, onClose, onOpenInExplore }: {
     ['Kind', raw.kind ? kindLabel(String(raw.kind)) : undefined],
     ['Warehouse', raw.warehouse_name ? `${String(raw.warehouse_name)}${raw.warehouse_id && raw.warehouse_id !== raw.warehouse_name ? ` · ${idTail(String(raw.warehouse_id))}` : ''}` : undefined],
     ['Run by', raw.executed_by ? <RunBy id={String(raw.executed_by)} appName={typeof raw.executed_by_name === 'string' ? raw.executed_by_name : null} /> : undefined],
+    ['Status', raw.status ? <QueryStatus status={raw.status} error={raw.error_message} /> : undefined],
+    ['Error', typeof raw.error_message === 'string' && raw.error_message ? <span className="mono xs">{raw.error_message}</span> : undefined],
     ['Started', raw.start_time ?? raw.first_hr],
     ['Task time', raw.task_ms != null ? `${(Number(raw.task_ms) / 1000).toFixed(1)} s` : undefined],
     ['Grouped under', raw.split_key ? labelForSplitKey(String(raw.split_key)).label : undefined],

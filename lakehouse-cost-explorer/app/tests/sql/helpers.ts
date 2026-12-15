@@ -8,7 +8,7 @@ export const load = fileLoader(PARTIALS);
 export const num = (v: string | null | undefined) => Number(v ?? 0);
 
 const TYPES: Record<string, SqlParam['type']> = {
-  date_from: 'DATE', date_to: 'DATE', discount_pct: 'DOUBLE', storage_usd_per_gb_month: 'DOUBLE',
+  date_from: 'DATE', date_to: 'DATE', discount_pct: 'DOUBLE',
 };
 
 /** Dev-workspace params: last 14 days, a two-level tag hierarchy, default split chain. */
@@ -20,7 +20,7 @@ export function devParams(overrides: Record<string, string> = {}): SqlParam[] {
     workspace_ids: process.env.CE_TEST_WORKSPACE_IDS ?? '*', discount_pct: '0',
     levels_json: JSON.stringify([['cost_function'], ['cost_service']]),
     split_chain_json: JSON.stringify(['tag:cost_function', 'tag:cost_service', 'tag:@@dbt_model_name', 'client_application', 'executed_by']),
-    path_json: '[]', product: '', sku: '', basis: 'list', storage_usd_per_gb_month: '0.023',
+    path_json: '[]', product: '', sku: '', basis: 'list',
     ...overrides,
   };
   return Object.entries(values).map(([name, value]) => ({ name, value, type: TYPES[name] ?? 'STRING' }));

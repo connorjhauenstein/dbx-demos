@@ -5,7 +5,7 @@ import { childQueryFor, PRODUCT_ROOT, TAG_ROOT } from '../../client/src/data/nod
 
 const cfg = (levels: number) => ({
   levels: Array.from({ length: levels }, (_, i) => ({ key: `l${i}`, aliases: [] })),
-  defaultLookbackDays: 30, maxLookbackDays: 90, priceBasis: 'list' as const, discountPct: 0, storageUsdPerGbMonth: 0.023,
+  defaultLookbackDays: 30, maxLookbackDays: 90, discountPct: 0, tableOwnerTag: '',
   queryParams: { workspace_ids: '1', levels_json: '[]', split_chain_json: '[]' },
 });
 const TODAY = new Date('2026-11-12T15:00:00Z');
@@ -43,8 +43,8 @@ describe('Overview pre-warm bodies', () => {
   });
   it('warms top queries with every filter empty, in a fixed key order', () => {
     const p = JSON.parse(t[8].body).parameters;
-    expect(Object.keys(p).slice(-4)).toEqual(['warehouse_id', 'executed_by', 'split_key', 'search']);
-    expect(['warehouse_id', 'executed_by', 'split_key', 'search'].map((k) => p[k].value)).toEqual(['', '', '', '']);
+    expect(Object.keys(p).slice(-5)).toEqual(['warehouse_id', 'executed_by', 'split_key', 'search', 'status']);
+    expect(['warehouse_id', 'executed_by', 'split_key', 'search', 'status'].map((k) => p[k].value)).toEqual(['', '', '', '', '']);
   });
 });
 

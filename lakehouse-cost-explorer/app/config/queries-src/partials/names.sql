@@ -44,4 +44,43 @@ names AS (
     AND usage_date >= date_sub(current_date(), 365)
     AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))
   GROUP BY workspace_id, usage_metadata.notebook_id
+  UNION ALL
+  -- Lakebase projects have no system table of names; the audit log records them whenever the Lakebase API returns a
+  -- project (uid = the project_id on the bill).
+  SELECT workspace_id, 'lakebase', p.uid, max_by(coalesce(p.status.display_name, regexp_extract(p.name, '^projects/(.+)$', 1)), event_time)
+  FROM (
+    SELECT workspace_id, event_time, explode(coalesce(
+             from_json(response.result, 'struct<projects:array<struct<uid:string,name:string,status:struct<display_name:string>>>>').projects,
+             array(from_json(response.result, 'struct<uid:string,name:string,status:struct<display_name:string>>')))) AS p
+    FROM system.access.audit
+    WHERE service_name = 'postgres' AND action_name IN ('createProject', 'getProject', 'updateProject', 'listProjects')
+      AND response.status_code = 200 AND event_date >= date_sub(current_date(), 365)
+      AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))
+  )
+  WHERE p.uid IS NOT NULL
+  GROUP BY workspace_id, p.uid
+  UNION ALL
+  -- Unity Catalog objects billed by id (data quality monitoring, data classification, Databricks-managed storage). Those
+  -- system tables have no workspace, so names are keyed by the workspaces whose bill carries each id.
+  SELECT b.workspace_id, b.kind, b.id, n.name
+  FROM (SELECT DISTINCT workspace_id,
+               CASE WHEN usage_metadata.table_id IS NOT NULL THEN 'table'
+                    WHEN usage_metadata.schema_id IS NOT NULL THEN 'schema' ELSE 'catalog' END AS kind,
+               coalesce(usage_metadata.table_id, usage_metadata.schema_id, usage_metadata.catalog_id) AS id
+        FROM system.billing.usage
+        WHERE coalesce(usage_metadata.table_id, usage_metadata.schema_id, usage_metadata.catalog_id) IS NOT NULL
+          AND usage_date >= date_sub(current_date(), 365)
+          AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))) b
+  JOIN (
+    SELECT 'table' AS kind, table_id AS id, max_by(concat_ws('.', catalog_name, schema_name, table_name), snapshot_date) AS name
+    FROM system.storage.table_metrics_history WHERE snapshot_date >= current_date() - 30 GROUP BY table_id
+    UNION ALL
+    SELECT 'schema', schema_id, max_by(concat_ws('.', catalog_name, schema_name), event_time)
+    FROM system.data_quality_monitoring.table_results GROUP BY schema_id
+    UNION ALL
+    SELECT 'catalog', catalog_id, max(catalog_name) FROM (
+      SELECT catalog_id, catalog_name FROM system.data_classification.results
+      UNION ALL SELECT catalog_id, catalog_name FROM system.data_quality_monitoring.table_results)
+    GROUP BY catalog_id
+  ) n ON n.kind = b.kind AND n.id = b.id
 )

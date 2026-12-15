@@ -93,8 +93,29 @@ input, select {
   font: inherit; font-size: var(--t-sm); color: var(--ink); border: 1px solid var(--line-strong);
   border-radius: var(--r-md); padding: 5px 10px; background: var(--panel); line-height: 1.4; box-shadow: var(--shadow-sm);
 }
-select { padding-right: 26px; cursor: pointer; }
+/* our own chevron, inset from the edge (the browser's arrow cannot be positioned) */
+select {
+  appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 32px;
+  background-image: var(--select-chevron); background-repeat: no-repeat; background-position: right 10px center; background-size: 12px;
+}
 input:focus, select:focus { outline: none; border-color: var(--ink-3); box-shadow: 0 0 0 3px var(--sunken); }
+/* multi-select dropdown (workspace picker): looks like a select, opens a checkbox list */
+.ms { position: relative; }
+.ms-btn {
+  font: inherit; font-size: var(--t-sm); color: var(--ink); border: 1px solid var(--line-strong); border-radius: var(--r-md);
+  padding: 5px 32px 5px 10px; line-height: 1.4; box-shadow: var(--shadow-sm); cursor: pointer; text-align: left; max-width: 280px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: var(--panel) var(--select-chevron) no-repeat right 10px center / 12px;
+}
+.ms-btn:focus-visible { outline: none; border-color: var(--ink-3); box-shadow: 0 0 0 3px var(--sunken); }
+.ms-pop {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 50; min-width: 260px; max-height: 340px; overflow: auto;
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: var(--shadow); padding: 6px;
+}
+.ms-opt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-sm); cursor: pointer; font-size: var(--t-sm); white-space: nowrap; }
+.ms-opt:hover { background: var(--sunken); }
+.ms-opt input { width: 14px; height: 14px; padding: 0; margin: 0; box-shadow: none; accent-color: var(--data); cursor: pointer; }
+.ms-sep { height: 1px; background: var(--line); margin: 4px 2px; }
 
 /* ---------- panels ---------- */
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px 22px; min-width: 0; display: flex; flex-direction: column; gap: 16px; box-shadow: var(--shadow-sm); }

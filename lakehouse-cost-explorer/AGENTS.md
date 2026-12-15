@@ -106,6 +106,42 @@ The file is git-ignored; it stays on their machine.
 | Overview empty | `workspace_ids` doesn't match any billed workspace, or the refresh job hasn't succeeded yet |
 | App Space: bundle deploy errors updating the app | Expected for apps in a space; `deploy.sh` continues and `bundle run app` deploys the source |
 
+## When the Overview says "Differs from billing"
+
+The badge runs two checks, and hovering it says which failed:
+- **Dollars:** the day-by-day bill (`cost_reconcile`) equals the sum of every drill-down line (`cost_lines`), to the cent.
+- **Usage:** the lines' DBUs equal the raw DBUs in `system.billing.usage` (`cost_billing_check`, summed with no joins). This
+  catches a price lookup that dropped or duplicated usage rows, which the dollar check alone cannot see.
+
+All of these tables are written by the refresh job. Diagnose in this order:
+
+1. **Stale snapshot.** The job writes the two tables a few seconds apart, and the app caches results for up to
+   `cache_ttl_seconds`. Reload the app in a new tab after the latest refresh run finishes. If it now matches, stop.
+2. **Is the job healthy?** `databricks jobs list-runs --job-id <id> -p <profile> --limit 5` (id from
+   `databricks jobs list -p <profile> --name lakehouse-cost-explorer-refresh`). A failed run can leave one table updated
+   and the other not; fix the error and run it again.
+3. **Where is the difference?** Run on the app's warehouse. The stored `usd` is at list price, and the app's
+   account-price totals agree exactly when these do:
+   ```sql
+   WITH r AS (SELECT usage_date, workspace_id, sum(usd) AS usd FROM <catalog>.<schema>.cost_reconcile GROUP BY 1, 2),
+        l AS (SELECT usage_date, workspace_id, sum(usd) AS usd FROM <catalog>.<schema>.cost_lines GROUP BY 1, 2)
+   SELECT usage_date, workspace_id, round(coalesce(r.usd, 0), 4) AS billed, round(coalesce(l.usd, 0), 4) AS lines,
+          round(coalesce(r.usd, 0) - coalesce(l.usd, 0), 4) AS diff
+   FROM r FULL JOIN l USING (usage_date, workspace_id)
+   WHERE abs(coalesce(r.usd, 0) - coalesce(l.usd, 0)) > 0.01
+   ORDER BY abs(coalesce(r.usd, 0) - coalesce(l.usd, 0)) DESC LIMIT 20
+   ```
+   - **No rows:** the tables agree; it was a stale snapshot (step 1).
+   - **Only the last day or two:** billing was still landing between the two writes; the next hourly run fixes it, or
+     run the job now.
+   - **Older days:** a cost-logic problem. Rebuild those days with the current code
+     (`databricks bundle run refresh_cost_lines -t <target> -p <profile> --params refresh_days=<days back>`) and re-check.
+     If it persists, find the product: repeat the query grouped by `product` (cost_lines) against
+     `SELECT usage_date, workspace_id, billing_origin_product, ...` from `system.billing.usage`, and report it.
+
+Which workspaces you include (`workspace_ids`) never causes a mismatch: both sides use the same filter. Billing is
+account-wide, so `*` covers every workspace in the account.
+
 ## Rules
 
 - Confirm with the user before: writing their config, running `deploy.sh`, `terraform apply` or `destroy`,

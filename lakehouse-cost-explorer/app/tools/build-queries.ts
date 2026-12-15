@@ -10,7 +10,7 @@ export const OUT_DIR = join(root, 'config', 'queries');
 const MARK = 'by tools/build-queries.ts';
 
 /** Partials swapped in to read the materialized tables instead of scanning system tables. */
-export const MATERIALIZED_OVERRIDES: Record<string, string> = { all_lines: 'all_lines_mat', names: 'names_mat' };
+export const MATERIALIZED_OVERRIDES: Record<string, string> = { all_lines: 'all_lines_mat', names: 'names_mat', owners: 'owners_mat', job_runs: 'job_runs_mat', billing_check: 'billing_check_mat', query_status: 'query_status_mat' };
 
 export type BuildOptions = { overrides?: Record<string, string>; matSchema?: string };
 

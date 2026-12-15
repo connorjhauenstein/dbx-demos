@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { checkQueryScope, installScopeGuard } from '../../server/scope-guard';
 
 const cfg = {
-  workspaceIds: ['111', '222'], maxLookbackDays: 90, discountPct: 10, storageUsdPerGbMonth: 0.023,
+  workspaceIds: ['111', '222'], maxLookbackDays: 90, discountPct: 10, tableOwnerTag: '',
   queryParams: { workspace_ids: '111,222', levels_json: '[["a"]]', split_chain_json: '["tag:a"]' },
 };
 const s = (value: string) => ({ __sql_type: 'STRING', value });
@@ -31,7 +31,6 @@ describe('checkQueryScope (server-side enforcement of the configured scope)', ()
     ['a different split chain', { split_chain_json: s('[]') }, /split/],
     ['an arbitrary discount', { discount_pct: { __sql_type: 'DOUBLE', value: '99' } }, /discount/],
     ['an unknown price basis', { basis: { __sql_type: 'STRING', value: 'wholesale' } }, /basis/],
-    ['a different storage price', { storage_usd_per_gb_month: { __sql_type: 'DOUBLE', value: '5' } }, /storage/],
   ])('rejects %s', (_label, patch, msg) => {
     expect(checkQueryScope({ ...ok, ...patch }, cfg)).toMatch(msg);
   });

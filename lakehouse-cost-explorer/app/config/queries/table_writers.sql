@@ -8,7 +8,6 @@
 -- @param path_json STRING = []
 -- @param product STRING
 -- @param sku STRING
--- @param storage_usd_per_gb_month DOUBLE
 -- @param table_name STRING
 -- GENERATED from config/queries-src/table_writers.sql by tools/build-queries.ts. Do not edit.
 WITH
@@ -170,8 +169,9 @@ wh_share AS (
     ON t.workspace_id = h.workspace_id AND t.warehouse_id = h.warehouse_id AND t.hr = h.hr AND t.tw > 0
   JOIN q_hour_weight q
     ON q.workspace_id = h.workspace_id AND q.warehouse_id = h.warehouse_id AND q.hr = h.hr
+  -- hours Databricks attributes at $0 in total (cached or metadata-only queries) use the estimate too, as Idle does
   LEFT JOIN native_wh_hour nw
-    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr
+    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr AND nw.usd > 0
   WHERE nw.hr IS NULL
   UNION ALL
   SELECT h.workspace_id, h.warehouse_id, h.hr, h.product, h.sku_name, n.statement_id, 'attributed', n.usd / greatest(h.hour_usd, nw.usd)
@@ -213,14 +213,26 @@ cost_lines_list AS (
   FROM (
     SELECT
       b.workspace_id, b.usage_date, b.hr, b.product,
-      CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
-           WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
-           WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
-           WHEN b.md.app_id IS NOT NULL THEN 'app'
-           WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
-           WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
-           ELSE 'product' END AS resource_type,
-      coalesce(b.md.job_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id, b.md.notebook_id, b.product) AS resource_id,
+      -- Which resource a billing row is for (with m_resource_id): the first id billing records, in this order. Adding a product
+-- with its own id = one line here and in m_resource_id (then rebuild the stored history). No id: one line per product.
+CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
+     WHEN b.md.warehouse_id IS NOT NULL THEN 'warehouse'
+     WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
+     WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
+     WHEN b.md.app_id IS NOT NULL THEN 'app'
+     WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
+     WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
+     WHEN b.md.project_id IS NOT NULL THEN 'lakebase'
+     WHEN b.md.genie IS NOT NULL THEN 'genie'
+     WHEN b.md.ai_runtime_workload_id IS NOT NULL THEN 'ai_runtime'
+     WHEN b.md.table_id IS NOT NULL THEN 'table'
+     WHEN b.md.schema_id IS NOT NULL THEN 'schema'
+     WHEN b.md.catalog_id IS NOT NULL THEN 'catalog'
+     ELSE 'product' END AS resource_type,
+      -- The id that goes with m_resource_type (same order). Genie: the agent, else the surface (GENIE_CODE, GENIE_ONE, ...).
+coalesce(b.md.job_id, b.md.warehouse_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id,
+         b.md.notebook_id, b.md.project_id, b.md.genie.agent_id, b.md.genie.surface, b.md.ai_runtime_workload_id,
+         b.md.table_id, b.md.schema_id, b.md.catalog_id, b.product) AS resource_id,
       coalesce(b.md.job_run_id, b.sku_name) AS child_id,
       CAST(NULL AS STRING) AS statement_id,
       CAST(NULL AS STRING) AS driving_job_id,
@@ -396,6 +408,45 @@ names AS (
     AND usage_date >= date_sub(current_date(), 365)
     AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))
   GROUP BY workspace_id, usage_metadata.notebook_id
+  UNION ALL
+  -- Lakebase projects have no system table of names; the audit log records them whenever the Lakebase API returns a
+  -- project (uid = the project_id on the bill).
+  SELECT workspace_id, 'lakebase', p.uid, max_by(coalesce(p.status.display_name, regexp_extract(p.name, '^projects/(.+)$', 1)), event_time)
+  FROM (
+    SELECT workspace_id, event_time, explode(coalesce(
+             from_json(response.result, 'struct<projects:array<struct<uid:string,name:string,status:struct<display_name:string>>>>').projects,
+             array(from_json(response.result, 'struct<uid:string,name:string,status:struct<display_name:string>>')))) AS p
+    FROM system.access.audit
+    WHERE service_name = 'postgres' AND action_name IN ('createProject', 'getProject', 'updateProject', 'listProjects')
+      AND response.status_code = 200 AND event_date >= date_sub(current_date(), 365)
+      AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))
+  )
+  WHERE p.uid IS NOT NULL
+  GROUP BY workspace_id, p.uid
+  UNION ALL
+  -- Unity Catalog objects billed by id (data quality monitoring, data classification, Databricks-managed storage). Those
+  -- system tables have no workspace, so names are keyed by the workspaces whose bill carries each id.
+  SELECT b.workspace_id, b.kind, b.id, n.name
+  FROM (SELECT DISTINCT workspace_id,
+               CASE WHEN usage_metadata.table_id IS NOT NULL THEN 'table'
+                    WHEN usage_metadata.schema_id IS NOT NULL THEN 'schema' ELSE 'catalog' END AS kind,
+               coalesce(usage_metadata.table_id, usage_metadata.schema_id, usage_metadata.catalog_id) AS id
+        FROM system.billing.usage
+        WHERE coalesce(usage_metadata.table_id, usage_metadata.schema_id, usage_metadata.catalog_id) IS NOT NULL
+          AND usage_date >= date_sub(current_date(), 365)
+          AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))) b
+  JOIN (
+    SELECT 'table' AS kind, table_id AS id, max_by(concat_ws('.', catalog_name, schema_name, table_name), snapshot_date) AS name
+    FROM system.storage.table_metrics_history WHERE snapshot_date >= current_date() - 30 GROUP BY table_id
+    UNION ALL
+    SELECT 'schema', schema_id, max_by(concat_ws('.', catalog_name, schema_name), event_time)
+    FROM system.data_quality_monitoring.table_results GROUP BY schema_id
+    UNION ALL
+    SELECT 'catalog', catalog_id, max(catalog_name) FROM (
+      SELECT catalog_id, catalog_name FROM system.data_classification.results
+      UNION ALL SELECT catalog_id, catalog_name FROM system.data_quality_monitoring.table_results)
+    GROUP BY catalog_id
+  ) n ON n.kind = b.kind AND n.id = b.id
 )
 ,
 writes AS (
@@ -512,6 +563,15 @@ mon_share AS (
   )
   GROUP BY tbl
 ),
+-- Real storage dollars per table, from the cloud bill. Empty until an AWS cost export is wired in
+-- (docs/AWS_STORAGE_COSTS.md): load CUR 2.0 into a table, then replace this SELECT with one that splits each
+-- bucket/prefix's S3 storage and request cost over the date range across the tables stored there, by size.
+-- Columns: tbl (lower-case catalog.schema.table) and usd (the range's total). The app shows a Storage column only when
+-- this returns cost.
+storage_cost AS (
+  SELECT CAST(NULL AS STRING) AS tbl, CAST(NULL AS DOUBLE) AS usd WHERE false
+)
+,
 table_cost AS (
   SELECT a.tbl,
          coalesce(w.query_write_usd, 0) AS query_write_usd,
@@ -520,25 +580,20 @@ table_cost AS (
          coalesce(p.usd, 0) AS po_usd,
          coalesce(mo.usd, 0) AS monitoring_usd,
          coalesce(s.bytes, 0) / 1e9 AS gb,
-         coalesce(s.bytes, 0) / 1e9 * CAST(:storage_usd_per_gb_month AS DOUBLE)
-           * (datediff(DAY, CAST(:date_from AS DATE), CAST(:date_to AS DATE)) + 1) / 30 AS storage_usd,
+         coalesce(sc.usd, 0) AS storage_usd,
          coalesce(w.n_writers, 0) AS n_writers
-  -- Storage-only tables count too (large cold tables are often the costliest). table_metrics_history is
-  -- metastore-wide with no workspace_id, so storage-only tables are limited to catalogs the configured
-  -- workspaces write to or optimize in this range.
+  -- every table with a cost: writes, optimization, monitoring, or (once wired in) storage from the cloud bill
   FROM (
     SELECT tbl FROM w_agg
     UNION SELECT tbl FROM po_share
     UNION SELECT tbl FROM mon_share
-    UNION SELECT s.tbl FROM storage s
-      WHERE s.bytes > 0
-        AND split_part(s.tbl, '.', 1) IN (
-          SELECT split_part(tbl, '.', 1) FROM writes UNION SELECT split_part(tbl, '.', 1) FROM po_tbl)
+    UNION SELECT tbl FROM storage_cost
   ) a
   LEFT JOIN w_agg w ON w.tbl = a.tbl
   LEFT JOIN po_share p ON p.tbl = a.tbl
   LEFT JOIN mon_share mo ON mo.tbl = a.tbl
   LEFT JOIN storage s ON s.tbl = a.tbl
+  LEFT JOIN storage_cost sc ON sc.tbl = a.tbl
 )
 SELECT ws.writer_type,
        coalesce(nm.name, concat('dbt model: ', q.dbt_model), left(q.label, 120), ws.writer_id) AS key,

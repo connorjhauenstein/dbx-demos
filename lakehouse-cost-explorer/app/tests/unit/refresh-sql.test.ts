@@ -33,6 +33,16 @@ describe('buildRefreshStatements', () => {
     expect(all).toMatch(/CAST\(:backfill_days AS INT\)/);
     expect(all).toMatch(/CAST\(:refresh_days AS INT\)/);
   });
+  it('builds lines, bill and check from one copy of the usage taken before any of them, so they see the same rows', () => {
+    const snap = stmts.findIndex((x) => x.startsWith('CREATE OR REPLACE TABLE `main`.`ce`.cost_usage_snapshot'));
+    expect(snap).toBeGreaterThan(-1);
+    for (const t of ['cost_lines', 'cost_reconcile', 'cost_billing_check']) {
+      const i = stmts.findIndex((x) => x.startsWith(`INSERT INTO \`main\`.\`ce\`.${t}`));
+      expect(i).toBeGreaterThan(snap);
+      expect(stmts[i]).toMatch(/FROM `main`\.`ce`\.cost_usage_snapshot/);
+      expect(stmts[i]).not.toMatch(/FROM system\.billing\.usage\b/);
+    }
+  });
   it('widens the refresh window to cover a gap since the newest stored day, up to the backfill size', () => {
     for (const t of ['cost_lines', 'cost_reconcile']) {
       const ins = stmts.find((x) => x.startsWith(`INSERT INTO \`main\`.\`ce\`.${t}`))!;
@@ -68,8 +78,8 @@ describe('price basis in the stored tables', () => {
   });
   it('stores the contract-priced share next to list cost, in lines and in the per-day bill', () => {
     expect(LINE_COLUMNS).toEqual(expect.arrayContaining(['usd', 'c_usd', 'c_list_usd']));
-    expect(stmts[3]).toMatch(/max_end, sum\(c_usd\) AS c_usd, sum\(c_list_usd\) AS c_list_usd, sum\(e_usd\) AS e_usd FROM/);
+    expect(stmts.find((x) => x.startsWith('INSERT INTO `main`.`ce`.cost_reconcile'))).toMatch(/max_end, sum\(c_usd\) AS c_usd, sum\(c_list_usd\) AS c_list_usd, sum\(e_usd\) AS e_usd FROM/);
     expect(LINE_COLUMNS.slice(-6)).toEqual(['c_usd', 'c_list_usd', 'sku_name', 'cost_source', 'e_usd', 'uc_object']);   // appended in order, matching ALTER TABLE ADD COLUMNS
-    expect(stmts[1]).toMatch(/system\.billing\.account_prices/);
+    expect(stmts.find((x) => x.startsWith('INSERT INTO `main`.`ce`.cost_lines'))).toMatch(/system\.billing\.account_prices/);
   });
 });

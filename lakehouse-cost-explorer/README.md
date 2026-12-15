@@ -4,7 +4,7 @@ A Databricks App that answers "where did our Databricks spend go?". Start from y
 `cost_function → cost_service`) and drill down to jobs, pipelines, shared-warehouse query slices and single queries. It
 also shows what each table costs to write, maintain and store, and an estimate of today's not-yet-billed spend.
 
-- **Matches the bill.** Every total comes from `system.billing`, at list price or your discounted price, and a badge
+- **Matches the bill.** Every total comes from `system.billing`, at your account's own prices, and a badge
   confirms the drill-down adds up to it.
 - **Splits shared warehouses by query**, with the unused time shown as **Idle**.
 - **Fast and read-only.** An hourly job writes a few small tables in a schema you choose; the app reads those. It never
@@ -91,13 +91,13 @@ back to the warehouse's tags, then the client application, then the user.
 
 ## How the numbers are worked out
 
-- **Dollars** are billed usage × list price, or × your discounted price (contract prices where you have them, else the
-  `discount_pct` you set). Switch between the two in the app.
+- **Dollars** are billed usage × your account's own price: your contract price (`system.billing.account_prices`) where
+  you have one, else the promotional list price less the `discount_pct` you set.
 - **Shared warehouses** are billed per hour. Each query is charged for the time it was running (Databricks' own
   per-query cost where available); the rest of the hour is **Idle**.
 - **Tables** get the cost of the jobs, pipelines and queries that write them, plus optimization and monitoring. **Storage
-  is an estimate** (size × `storage_usd_per_gb_month`), because AWS bills it, not Databricks. See
-  [`docs/AWS_STORAGE_COSTS.md`](docs/AWS_STORAGE_COSTS.md) for the path to real S3 cost.
+  isn't included:** AWS bills it, not Databricks, and the app shows no guessed numbers. Table size is shown; the path to
+  real S3 cost from your AWS bill is in [`docs/AWS_STORAGE_COSTS.md`](docs/AWS_STORAGE_COSTS.md).
 - **Not yet billed** estimates today's work that billing hasn't caught up with. It disappears as the real cost lands.
 
 The details are in [`docs/ADOPTING.md`](docs/ADOPTING.md).
