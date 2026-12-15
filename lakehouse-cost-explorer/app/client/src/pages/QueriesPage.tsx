@@ -13,6 +13,7 @@ import { NO_QUERY_FILTER } from '../../../shared/cost/query-params';
 import { splitNodeForQueryRow, useTopQueries } from '../data/useTop';
 
 const ALL = '__all__';
+const STATUSES: [string, string][] = [['FINISHED', 'Finished'], ['FAILED', 'Failed'], ['CANCELED', 'Canceled']];
 const distinct = (rows: ChildRow[], pick: (r: ChildRow) => [string, string] | null) =>
   [...new Map(rows.map(pick).filter((x): x is [string, string] => !!x && x[0] !== '')).entries()].sort((a, b) => a[1].localeCompare(b[1]));
 
@@ -27,7 +28,7 @@ export function QueriesPage() {
 
   const setFilters = (next: QueriesFilters) => setSp((prev) => {
     const out = new URLSearchParams(prev);
-    for (const k of ['wh', 'by', 'split', 'q']) out.delete(k);
+    for (const k of ['wh', 'by', 'split', 'q', 'status']) out.delete(k);
     new URLSearchParams(queriesFiltersToSearch(next)).forEach((v, k) => out.set(k, v));
     return out;
   }, { replace: true });
@@ -72,6 +73,7 @@ export function QueriesPage() {
         {select('wh', 'Warehouse', qf.warehouse, warehouses, (v) => setFilters({ ...qf, warehouse: v }))}
         {select('by', 'Run by', qf.user, users, (v) => setFilters({ ...qf, user: v }))}
         {select('split', 'Grouped under', qf.split, splits, (v) => setFilters({ ...qf, split: v }))}
+        {select('status', 'Status', qf.status, STATUSES, (v) => setFilters({ ...qf, status: v }))}
         <label className="field grow">
           Search query text
           <input type="search" placeholder="e.g. fct_orders" value={text} onChange={(e) => setText(e.target.value)} />

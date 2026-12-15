@@ -12,6 +12,7 @@
 -- @param executed_by STRING
 -- @param split_key STRING
 -- @param search STRING
+-- @param status STRING
 -- GENERATED from config/queries-src/top_queries.sql by tools/build-queries.ts. Do not edit.
 WITH
 -- Usage priced three ways, split alike by the allocation:
@@ -172,8 +173,9 @@ wh_share AS (
     ON t.workspace_id = h.workspace_id AND t.warehouse_id = h.warehouse_id AND t.hr = h.hr AND t.tw > 0
   JOIN q_hour_weight q
     ON q.workspace_id = h.workspace_id AND q.warehouse_id = h.warehouse_id AND q.hr = h.hr
+  -- hours Databricks attributes at $0 in total (cached or metadata-only queries) use the estimate too, as Idle does
   LEFT JOIN native_wh_hour nw
-    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr
+    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr AND nw.usd > 0
   WHERE nw.hr IS NULL
   UNION ALL
   SELECT h.workspace_id, h.warehouse_id, h.hr, h.product, h.sku_name, n.statement_id, 'attributed', n.usd / greatest(h.hour_usd, nw.usd)
@@ -215,14 +217,26 @@ cost_lines_list AS (
   FROM (
     SELECT
       b.workspace_id, b.usage_date, b.hr, b.product,
-      CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
-           WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
-           WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
-           WHEN b.md.app_id IS NOT NULL THEN 'app'
-           WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
-           WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
-           ELSE 'product' END AS resource_type,
-      coalesce(b.md.job_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id, b.md.notebook_id, b.product) AS resource_id,
+      -- Which resource a billing row is for (with m_resource_id): the first id billing records, in this order. Adding a product
+-- with its own id = one line here and in m_resource_id (then rebuild the stored history). No id: one line per product.
+CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
+     WHEN b.md.warehouse_id IS NOT NULL THEN 'warehouse'
+     WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
+     WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
+     WHEN b.md.app_id IS NOT NULL THEN 'app'
+     WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
+     WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
+     WHEN b.md.project_id IS NOT NULL THEN 'lakebase'
+     WHEN b.md.genie IS NOT NULL THEN 'genie'
+     WHEN b.md.ai_runtime_workload_id IS NOT NULL THEN 'ai_runtime'
+     WHEN b.md.table_id IS NOT NULL THEN 'table'
+     WHEN b.md.schema_id IS NOT NULL THEN 'schema'
+     WHEN b.md.catalog_id IS NOT NULL THEN 'catalog'
+     ELSE 'product' END AS resource_type,
+      -- The id that goes with m_resource_type (same order). Genie: the agent, else the surface (GENIE_CODE, GENIE_ONE, ...).
+coalesce(b.md.job_id, b.md.warehouse_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id,
+         b.md.notebook_id, b.md.project_id, b.md.genie.agent_id, b.md.genie.surface, b.md.ai_runtime_workload_id,
+         b.md.table_id, b.md.schema_id, b.md.catalog_id, b.product) AS resource_id,
       coalesce(b.md.job_run_id, b.sku_name) AS child_id,
       CAST(NULL AS STRING) AS statement_id,
       CAST(NULL AS STRING) AS driving_job_id,
@@ -398,6 +412,58 @@ names AS (
     AND usage_date >= date_sub(current_date(), 365)
     AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))
   GROUP BY workspace_id, usage_metadata.notebook_id
+  UNION ALL
+  -- Lakebase projects have no system table of names; the audit log records them whenever the Lakebase API returns a
+  -- project (uid = the project_id on the bill).
+  SELECT workspace_id, 'lakebase', p.uid, max_by(coalesce(p.status.display_name, regexp_extract(p.name, '^projects/(.+)$', 1)), event_time)
+  FROM (
+    SELECT workspace_id, event_time, explode(coalesce(
+             from_json(response.result, 'struct<projects:array<struct<uid:string,name:string,status:struct<display_name:string>>>>').projects,
+             array(from_json(response.result, 'struct<uid:string,name:string,status:struct<display_name:string>>')))) AS p
+    FROM system.access.audit
+    WHERE service_name = 'postgres' AND action_name IN ('createProject', 'getProject', 'updateProject', 'listProjects')
+      AND response.status_code = 200 AND event_date >= date_sub(current_date(), 365)
+      AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))
+  )
+  WHERE p.uid IS NOT NULL
+  GROUP BY workspace_id, p.uid
+  UNION ALL
+  -- Unity Catalog objects billed by id (data quality monitoring, data classification, Databricks-managed storage). Those
+  -- system tables have no workspace, so names are keyed by the workspaces whose bill carries each id.
+  SELECT b.workspace_id, b.kind, b.id, n.name
+  FROM (SELECT DISTINCT workspace_id,
+               CASE WHEN usage_metadata.table_id IS NOT NULL THEN 'table'
+                    WHEN usage_metadata.schema_id IS NOT NULL THEN 'schema' ELSE 'catalog' END AS kind,
+               coalesce(usage_metadata.table_id, usage_metadata.schema_id, usage_metadata.catalog_id) AS id
+        FROM system.billing.usage
+        WHERE coalesce(usage_metadata.table_id, usage_metadata.schema_id, usage_metadata.catalog_id) IS NOT NULL
+          AND usage_date >= date_sub(current_date(), 365)
+          AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))) b
+  JOIN (
+    SELECT 'table' AS kind, table_id AS id, max_by(concat_ws('.', catalog_name, schema_name, table_name), snapshot_date) AS name
+    FROM system.storage.table_metrics_history WHERE snapshot_date >= current_date() - 30 GROUP BY table_id
+    UNION ALL
+    SELECT 'schema', schema_id, max_by(concat_ws('.', catalog_name, schema_name), event_time)
+    FROM system.data_quality_monitoring.table_results GROUP BY schema_id
+    UNION ALL
+    SELECT 'catalog', catalog_id, max(catalog_name) FROM (
+      SELECT catalog_id, catalog_name FROM system.data_classification.results
+      UNION ALL SELECT catalog_id, catalog_name FROM system.data_quality_monitoring.table_results)
+    GROUP BY catalog_id
+  ) n ON n.kind = b.kind AND n.id = b.id
+)
+,
+-- Warehouse queries that did not finish (failed or canceled), with the start of their error. Every other query finished.
+-- Only the exceptions are kept, so this stays small. Deployed apps read the refresh job's copy (query_status_mat).
+query_status AS (
+  -- grouped (one row per statement): also what lets the refresh job's REPLACE USING write it
+  SELECT workspace_id, to_date(start_time) AS usage_date, statement_id,
+         max(execution_status) AS execution_status, max(left(error_message, 300)) AS error_message
+  FROM system.query.history
+  WHERE start_time >= CAST(:date_from AS TIMESTAMP) - INTERVAL 1 DAY AND to_date(start_time) <= CAST(:date_to AS DATE)
+    AND execution_status IN ('FAILED', 'CANCELED')
+    AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))
+  GROUP BY 1, 2, 3
 )
 ,
 -- a query that ran across hours has one cost line per hour; sum them per statement
@@ -425,8 +491,12 @@ SELECT s.statement_id AS key,
        s.split_key,
        s.usd,
        s.dbus,
-       s.cost_source
+       s.cost_source,
+       -- how the query ended: only failures and cancellations are recorded, everything else finished
+       coalesce(qs.execution_status, 'FINISHED') AS status,
+       qs.error_message
 FROM per_stmt s
+LEFT JOIN query_status qs ON qs.workspace_id = s.workspace_id AND qs.statement_id = s.statement_id
 LEFT JOIN names nm ON nm.workspace_id = s.workspace_id AND nm.resource_type = 'warehouse' AND nm.resource_id = s.warehouse_id
 -- an app's id is the identity it runs queries as
 LEFT JOIN (SELECT resource_id, max(name) AS name FROM names WHERE resource_type = 'app' GROUP BY resource_id) pn ON pn.resource_id = s.executed_by
@@ -435,5 +505,6 @@ WHERE (:warehouse_id = '' OR s.warehouse_id = :warehouse_id)
   AND (:split_key = '' OR s.split_key = :split_key)
   -- instr(), not LIKE: % and _ in the search text must match literally (label = query text, or id/user/time when redacted)
   AND (:search = '' OR instr(lower(s.label), lower(:search)) > 0)
+  AND (:status = '' OR coalesce(qs.execution_status, 'FINISHED') = :status)
 ORDER BY s.usd DESC
 LIMIT 200

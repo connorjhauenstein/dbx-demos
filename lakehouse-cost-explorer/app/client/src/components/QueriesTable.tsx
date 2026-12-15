@@ -4,17 +4,18 @@ import { nextSort, sortRows, type SortState } from '../data/sort';
 import { costSourceLabel, kindLabel, resourceName } from '../data/labels';
 import { usd } from '../lib/format';
 import { useProgressive } from '../lib/lazy';
-import { Callout, Empty, Skeleton, SortTh, Tip } from './ui/kit';
+import { Callout, Empty, Pill, Skeleton, SortTh, Tip } from './ui/kit';
 import { RunBy } from './RunBy';
 
-type QueryColumn = 'label' | 'warehouse' | 'by' | 'when' | 'usd';
-const FIRST_DIR = { label: 'asc', warehouse: 'asc', by: 'asc', when: 'desc', usd: 'desc' } as const;
+type QueryColumn = 'label' | 'warehouse' | 'by' | 'when' | 'status' | 'usd';
+const FIRST_DIR = { label: 'asc', warehouse: 'asc', by: 'asc', when: 'desc', status: 'asc', usd: 'desc' } as const;
 const sortValue = (r: ChildRow, c: QueryColumn) => {
   switch (c) {
     case 'label': return r.label;
     case 'warehouse': return String(r.raw.warehouse_name ?? '');
     case 'by': return String(r.raw.executed_by ?? '');
     case 'when': return String(r.raw.start_time ?? '');
+    case 'status': return String((r.raw.status as string | null) ?? 'FINISHED');
     case 'usd': return r.usd;
   }
 };
@@ -45,7 +46,7 @@ export function QueriesTable({ rows, loading, error, filtered, onOpen, onClearFi
   return (
     <div className="table-wrap">
       <table className="dtable">
-        <thead><tr>{th('label', 'Query')}{th('warehouse', 'Warehouse')}{th('by', 'Run by')}{th('when', 'When')}{th('usd', 'Cost', true)}</tr></thead>
+        <thead><tr>{th('label', 'Query')}{th('warehouse', 'Warehouse')}{th('by', 'Run by')}{th('when', 'When')}{th('status', 'Status')}{th('usd', 'Cost', true)}</tr></thead>
         <tbody>
           {visible.map((r) => (
             <tr key={r.key}>
@@ -58,6 +59,7 @@ export function QueriesTable({ rows, loading, error, filtered, onOpen, onClearFi
               <td style={{ maxWidth: 220 }}><NameCell name={String(r.raw.warehouse_name ?? '')} id={r.raw.warehouse_id} /></td>
               <td style={{ maxWidth: 220 }}><RunBy id={String(r.raw.executed_by ?? '')} appName={typeof r.raw.executed_by_name === 'string' ? r.raw.executed_by_name : null} /></td>
               <td><span className="num">{String(r.raw.start_time ?? '').slice(0, 16).replace('T', ' ')}</span></td>
+              <td><QueryStatus status={r.raw.status} error={r.raw.error_message} /></td>
               <td className="r">
                 <Tip text={costSourceLabel(r.raw.cost_source) ?? ''}>
                   <span className="num">{usd(r.usd)}</span>{r.raw.cost_source !== 'attributed' && <span className="muted xs"> est.</span>}
@@ -80,4 +82,13 @@ function NameCell({ name, id }: { name: string; id: unknown }) {
       <span className="ellipsis">{text}{tail && <span className="muted"> · {tail}</span>}</span>
     </Tip>
   );
+}
+
+/** How a query ended. Failures show the start of their error on hover. */
+export function QueryStatus({ status, error }: { status: unknown; error: unknown }) {
+  if (status === 'FAILED') {
+    return <Tip text={typeof error === 'string' && error ? error : 'Failed (no error message recorded)'}><Pill tone="bad" dot={false}>Failed</Pill></Tip>;
+  }
+  if (status === 'CANCELED') return <Pill dot={false}>Canceled</Pill>;
+  return <span className="muted small">Finished</span>;
 }

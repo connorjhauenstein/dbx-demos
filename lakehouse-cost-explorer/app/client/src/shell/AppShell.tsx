@@ -11,7 +11,7 @@ const PAGES = [
   { path: '/', label: 'Overview', icon: LayoutDashboard, title: 'Cost overview', lede: 'Where your Databricks spend went, reconciled to billing' },
   { path: '/explore', label: 'Explore', icon: ListTree, title: 'Explore cost', lede: 'Start broad, then open a row to see what is inside it' },
   { path: '/queries', label: 'Queries', icon: Database, title: 'Most expensive queries', lede: 'Estimated cost per query across your warehouses' },
-  { path: '/tables', label: 'Tables', icon: Table2, title: 'Cost per table', lede: 'The jobs and queries that write each table, plus optimization and storage' },
+  { path: '/tables', label: 'Tables', icon: Table2, title: 'Cost per table', lede: 'The jobs, pipelines and queries that write each table, plus optimization and monitoring' },
 ] as const;
 const SETUP = { path: '/setup', title: 'Setup check', lede: 'Can the app read each system table it needs?' };
 

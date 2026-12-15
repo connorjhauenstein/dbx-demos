@@ -1,10 +1,14 @@
 # Real S3 cost per table (not built yet)
 
-Status (2026-12-08): the app counts everything Databricks bills to keep a table: the compute that writes it (queries, jobs,
-pipelines), maintenance (predictive optimization, hand-run OPTIMIZE / VACUUM) and monitoring (data quality monitoring,
-data classification). **Storage is an estimate**, shown as "Storage (est.)": `active_bytes` × `storage_usd_per_gb_month`.
-Tables in your own S3 buckets are billed by AWS (storage, requests, transfer), and that bill is not in any Databricks
-system table. This note is the path to replacing the estimate with AWS's numbers.
+The app counts everything Databricks bills to keep a table: the compute that writes it (queries, jobs, pipelines),
+maintenance (predictive optimization, hand-run OPTIMIZE / VACUUM) and monitoring (data quality monitoring, data
+classification). **Storage is not included:** tables in your own S3 buckets are billed by AWS (storage, requests,
+transfer), that bill is not in any Databricks system table, and the app shows no guessed numbers. It shows each table's
+size only.
+
+**Where it plugs in:** `app/config/queries-src/partials/storage_cost.sql` returns one row per table (`tbl`, `usd` for the
+date range) and is empty today. Every table view already adds it to the table's cost, and the Tables page shows a
+Storage column as soon as it returns cost. Wiring AWS in means: load the export (below), then replace that one SELECT.
 
 ## Not an option
 
@@ -32,21 +36,17 @@ FOCUS 1.0 is an alternative export format to CUR 2.0 (same mechanism, cloud-neut
    the payer account, so the role needs cross-account read.
 3. **Refresh job:** a new task that loads new export files into `<catalog.schema>.aws_cost` (one row per day, bucket,
    prefix, usage type, cost). Incremental, like `cost_lines`.
-4. **Join to tables** (`config/queries-src/partials/table_cost.sql`, the `storage` CTE):
+4. **Join to tables:**
    - each table's location comes from Unity Catalog (`system.information_schema.tables.storage_path`);
    - match each table to the deepest bucket/prefix that has cost;
    - split that prefix's cost across its tables by `total_bytes` (live + time-travel + vacuumable, from
      `system.storage.table_metrics_history`);
    - what is left (non-table files) shows as "Other data in bucket", so totals still match the AWS bill.
-5. **App:** drop "(est.)" when `aws_cost` has data for the range; keep the estimate as the fallback.
+5. **App:** replace the SELECT in `partials/storage_cost.sql` with the step 4 split, reading `<catalog.schema>.aws_cost`
+   for `:date_from` .. `:date_to`. Nothing else changes: the Storage column appears on its own.
 
 To check when building: AWS's split appears to go one or two prefix levels deep, while managed tables sit deeper
 (`.../__unitystorage/catalogs/<id>/tables/<id>/`), so the last step (prefix to table) may still be by bytes.
-
-## Quick win available now (no AWS needed)
-
-Use `total_bytes` instead of `active_bytes` for the estimate. Old file versions kept for time travel, and files not yet
-vacuumed, are billed by AWS too. It also gives a "reclaimable by VACUUM" figure per table.
 
 ## Questions for the customer
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { reconcile } from './reconcile';
 import { changePct, changeText, changeTone, dailyTotals, dayLabel, priorRange, selectedDayIn, topWithOther } from './overview';
 
 describe('priorRange', () => {
@@ -84,4 +85,12 @@ describe('dayLabel', () => {
   it('formats a UTC billing day without shifting it by the local time zone', () => {
     expect(dayLabel('2026-12-06')).toBe('Sun, Dec 6');
   });
+});
+
+describe('reconcile (the "matches billing" badge)', () => {
+  const s = { billed_usd: 100, lines_usd: 100, idle_usd: 0, unpriced_dbus: 0, billed_through: null, raw_dbus: 50, lines_dbus: 50 };
+  it('matches when dollars and usage both agree', () => expect(reconcile(s)).toEqual({ reconciled: true, mismatch: null }));
+  it('flags a dollar difference', () => expect(reconcile({ ...s, lines_usd: 99.9 }).mismatch).toMatch(/\$99\.90/));
+  it('flags usage dropped or duplicated by a price lookup even when dollars agree', () =>
+    expect(reconcile({ ...s, lines_dbus: 60 }).mismatch).toMatch(/60\.0000 DBU/));
 });

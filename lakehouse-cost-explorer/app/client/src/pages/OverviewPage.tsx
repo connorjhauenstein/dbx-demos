@@ -7,7 +7,7 @@ import { SummaryBarView } from '../components/SummaryBar';
 import { TopListCard, type TopRow } from '../components/TopListCard';
 import { useAppConfig } from '../data/config';
 import { dayLabel } from '../data/overview';
-import { productLabel, resourceName } from '../data/labels';
+import { productLabel, resourceName, runLabel } from '../data/labels';
 import { useFilters, useSelectedDay, type Filters } from '../data/url-state';
 import { useOpenInExplore, warehouseNodeForQuery } from '../data/useExplore';
 import { useDaily, useOverview } from '../data/useOverview';
@@ -16,6 +16,7 @@ import { InflightDrawer } from '../components/InflightDrawer';
 import { isoDay } from '../data/url-state';
 import { useSummary } from '../data/useSummary';
 import { resourceNodeForTopRow, splitNodeForQueryRow, useTopQueries, useTopResources } from '../data/useTop';
+import { useFailedRuns } from '../data/useFailedRuns';
 import { usd } from '../lib/format';
 import { useInView } from '../lib/lazy';
 import type { ChildRow } from '../data/nodes';
@@ -25,6 +26,19 @@ const toTopRows = (rows: ChildRow[], type = ''): TopRow[] =>
     const n = resourceName(type, r.label, r.raw.resource_id);
     return { key: r.key, label: n.text, tail: n.tail, hint: n.hint, usd: r.usd, share: Number(r.raw.share ?? 0) };
   });
+
+const STATE: Record<string, string> = { FAILED: 'failed', ERROR: 'error', TIMED_OUT: 'timed out', CANCELLED: 'cancelled' };
+
+/** Failed runs as list rows: the job, then how and when the run ended. */
+const failedRows = (rows: ChildRow[]): TopRow[] => rows.map((r) => {
+  const n = resourceName('job', r.label, r.raw.resource_id);
+  const when = runLabel(String((r.raw.run_id as string | null) ?? ''), r.raw.run_start).text;
+  return {
+    key: r.key, label: n.text, usd: r.usd, share: 0,
+    tail: `${STATE[String(r.raw.result_state as string)] ?? 'did not succeed'} · ${when}`,
+    hint: `${n.text}: run ${String(r.raw.run_id as string)} ${STATE[String(r.raw.result_state as string)] ?? ''} (${String(r.raw.termination_code as string)}) after ${String(r.raw.minutes as string)} min`,
+  };
+});
 
 export function OverviewPage() {
   const cfg = useAppConfig();
@@ -56,6 +70,7 @@ export function OverviewPage() {
   const warehouses = useTopResources(scoped, 'warehouse', topVisible);
   const jobs = useTopResources(scoped, 'job', topVisible);
   const queries = useTopQueries(scoped, undefined, topVisible);
+  const failed = useFailedRuns(scoped, topVisible);
 
   const openInExplore = (type: 'warehouse' | 'job', row: ChildRow) => openNode(resourceNodeForTopRow(type, row), day);
   const period = day ? dayLabel(day) : `${filters.days} days`;
@@ -100,6 +115,10 @@ export function OverviewPage() {
         <TopListCard title="Most expensive queries" subtitle="Cost per query (Databricks attributed where available)" rows={toTopRows(queries.rows.slice(0, 5))}
           loading={queries.loading} error={queries.error}
           onRowClick={(r) => { const row = queries.rows.find((x) => x.key === r.key); if (row) setLeaf({ row, parent: splitNodeForQueryRow(row) }); }} />
+        <TopListCard title="Failed runs" emptyText="No failed or cancelled job runs in this range."
+          subtitle={failed.totals.failed_runs ? `${usd(failed.totals.failed_usd ?? 0)} on ${failed.totals.failed_runs} failed runs${failed.totals.cancelled_usd ? ` · ${usd(failed.totals.cancelled_usd)} cancelled` : ''}` : 'Job runs that did not succeed'}
+          rows={failedRows(failed.rows)} loading={failed.loading} error={failed.error}
+          onRowClick={(r) => { const row = failed.rows.find((x) => x.key === r.key); if (row) openInExplore('job', row); }} />
       </div>
       <InflightDrawer open={showInflight} rows={inflight.rows} total={inflight.total} since={inflight.since} computedAt={inflight.computedAt} refreshing={inflight.refreshing} onClose={() => setShowInflight(false)} />
       <DetailDrawer leaf={leaf} host={cfg.workspaceHost} onClose={() => setLeaf(null)}

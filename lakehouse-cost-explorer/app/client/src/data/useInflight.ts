@@ -36,13 +36,13 @@ function useInflightState() {
   return { state, failed };
 }
 
-/** Estimated cost of work billing has not caught up with yet, for the chosen workspace and price basis. */
-export function useInflight(f: Pick<Filters, 'ws' | 'basis'>) {
+/** Estimated cost of work billing has not caught up with yet, for the chosen workspace, at account prices. */
+export function useInflight(f: Pick<Filters, 'ws'>) {
   const { state, failed } = useInflightState();
   return useMemo(() => {
     const rows: InflightRow[] = (state?.rows ?? []).map((r) => Row.parse(r))
-      .filter((r) => !f.ws || r.workspace_id === f.ws)
-      .map((r) => ({ ...r, usd: f.basis === 'net' ? r.usd_net : r.usd_list }))
+      .filter((r) => !f.ws || f.ws.split(',').includes(r.workspace_id))
+      .map((r) => ({ ...r, usd: r.usd_net }))
       .sort((a, b) => b.usd - a.usd);
     const since = rows.reduce<string | null>((m, r) => (m === null || r.billed_through < m ? r.billed_through : m), null);
     return {
@@ -51,5 +51,5 @@ export function useInflight(f: Pick<Filters, 'ws' | 'basis'>) {
       loading: !state || (state.computedAt === null && state.refreshing),
       error: failed ?? (state?.computedAt === null ? state.error : null),
     };
-  }, [state, failed, f.ws, f.basis]);
+  }, [state, failed, f.ws]);
 }

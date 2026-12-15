@@ -34,6 +34,9 @@ const shortDay = (day: string) => dayLabel(day).replace(/^\w+, /, '');
 type Row = Record<string, string | number>;
 type Series = { key: string; name: string; color: string };
 
+/** Stacked series start with the Total view's blue, so switching between Total and a breakdown keeps the main color. */
+const STACK_COLORS = [DATA_COLOR, ...CHART_COLORS.filter((c) => c !== 'var(--chart-3)')];
+
 /** Chart plus legend row: the same in every mode and while loading, so the card never resizes. */
 const CHART_HEIGHT = 256;
 const BODY_HEIGHT = CHART_HEIGHT + 30;
@@ -48,7 +51,7 @@ export function DailySpendChart({
 
   // Series names can hold spaces and parens, so bars use stable keys (s0, s1, ...) and the config carries the label.
   const series = useMemo<Series[]>(() => (groups
-    ? groups.series.map((name, i) => ({ key: `s${i}`, name, color: name === 'Other' ? OTHER_COLOR : CHART_COLORS[i % CHART_COLORS.length] }))
+    ? groups.series.map((name, i) => ({ key: `s${i}`, name, color: name === 'Other' ? OTHER_COLOR : STACK_COLORS[i % STACK_COLORS.length] }))
     : [{ key: 'usd', name: 'Spend', color: DATA_COLOR }]), [groups]);
   const rows = useMemo<Row[]>(() => {
     const base: Row[] = groups

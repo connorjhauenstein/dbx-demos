@@ -50,7 +50,7 @@ describe.skipIf(!SCHEMA)('materialized queries match live queries', () => {
         warehouse_split_chain: '[]', path_json: '[]', product: '', backfill_days: '20', refresh_days: '3' } as Record<string, string>)[name],
     }));
     const stmts = buildRefreshStatements(fileLoader(PARTIALS), SCHEMA!);
-    runSql(stmts[1], params);
+    for (const stmt of stmts.filter((x) => /cost_usage_snapshot|^INSERT INTO \S+\.cost_lines /.test(x))) runSql(stmt, params);
     const after = num(runSql(`SELECT count(*) AS n FROM ${SCHEMA}.cost_lines`)[0].n);
     expect(Math.abs(after - before) / before).toBeLessThan(0.02);   // only today's in-flight rows may change
   });
@@ -91,7 +91,7 @@ describe.skipIf(!SCHEMA)('materialized queries match live queries', () => {
     for (const type of ['warehouse', 'job']) {
       expectSame(`top_resources ${type}`, run(live, 'top_resources', { ...scope(), resource_type: type }), run(mat, 'top_resources', { ...scope(), resource_type: type }), (r) => r.key!);
     }
-    const none = { ...scope(), warehouse_id: '', executed_by: '', split_key: '', search: '' };
+    const none = { ...scope(), warehouse_id: '', executed_by: '', split_key: '', search: '', status: '' };
     const top = run(live, 'top_queries', none).slice(0, 50);
     const matTop = new Map(run(mat, 'top_queries', none).map((r) => [r.key!, r]));
     for (const r of top) {
@@ -105,7 +105,7 @@ describe.skipIf(!SCHEMA)('materialized queries match live queries', () => {
   });
 
   it('table cost and writers match', () => {
-    const extra = { ...scope(), storage_usd_per_gb_month: '0.023' };
+    const extra = { ...scope() };
     const l = run(live, 'tables', extra);
     expectSame('tables', l.slice(0, 30), run(mat, 'tables', extra).slice(0, 30).filter((r) => l.some((x) => x.key === r.key)), (r) => r.key!);
     const t = l.find((r) => r.key !== '__more__' && num(r.job_write_usd) + num(r.query_write_usd) > 0);

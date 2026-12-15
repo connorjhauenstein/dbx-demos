@@ -8,7 +8,7 @@ export type ScopeConfig = {
   workspaceIds: string[];
   maxLookbackDays: number;
   discountPct: number;
-  storageUsdPerGbMonth: number;
+  tableOwnerTag: string;
   queryParams: { workspace_ids: string; levels_json: string; split_chain_json: string };
 };
 
@@ -47,12 +47,13 @@ export function checkQueryScope(parameters: unknown, cfg: ScopeConfig): string |
   const chain = valueOf(p, 'split_chain_json');
   if (chain !== undefined && chain !== cfg.queryParams.split_chain_json) return 'split_chain_json differs from the configured split chain';
 
+
   const basis = valueOf(p, 'basis');
   if (basis !== undefined && basis !== 'list' && basis !== 'net') return 'basis must be list or net';
   const discount = valueOf(p, 'discount_pct');
   if (discount !== undefined && Number(discount) !== 0 && Number(discount) !== cfg.discountPct) return 'discount_pct must be 0 (list) or the configured discount';
-  const storage = valueOf(p, 'storage_usd_per_gb_month');
-  if (storage !== undefined && Number(storage) !== cfg.storageUsdPerGbMonth) return 'storage_usd_per_gb_month differs from the configured storage price';
+  const ownerTag = valueOf(p, 'table_owner_tag');
+  if (ownerTag !== undefined && ownerTag !== cfg.tableOwnerTag) return 'table_owner_tag differs from the configured owner tag';
   return null;
 }
 

@@ -32,15 +32,12 @@ variables:
   warehouse_split_chain:
     description: JSON array for splitting shared warehouses; [] = levels, @@dbt_model_name, client_application, executed_by
     default: "[]"
-  price_basis:
-    description: list | net
-    default: list
   discount_pct:
-    description: Contract discount used when price_basis is net (0-100)
+    description: Flat discount % (0-100) for SKUs without a contract price in system.billing.account_prices
     default: "0"
-  storage_usd_per_gb_month:
-    description: Cloud storage price used for per-table storage cost
-    default: "0.023"
+  table_owner_tag:
+    description: Unity Catalog tag that names a table's cost owner (on the table, else its schema); "" = UC owners only
+    default: cost_owner
   default_lookback_days:
     default: "30"
   max_lookback_days:
@@ -107,6 +104,7 @@ resources:
               product: ""
               backfill_days: ${var.backfill_days}
               refresh_days: "{{job.parameters.refresh_days}}"
+              table_owner_tag: ${var.table_owner_tag}
   apps:
     app:
       name: lakehouse-cost-explorer
@@ -134,12 +132,10 @@ resources:
             value: ${var.tag_aliases}
           - name: CE_WAREHOUSE_SPLIT_CHAIN
             value: ${var.warehouse_split_chain}
-          - name: CE_PRICE_BASIS
-            value: ${var.price_basis}
           - name: CE_DISCOUNT_PCT
             value: ${var.discount_pct}
-          - name: CE_STORAGE_USD_PER_GB_MONTH
-            value: ${var.storage_usd_per_gb_month}
+          - name: CE_TABLE_OWNER_TAG
+            value: ${var.table_owner_tag}
           - name: CE_DEFAULT_LOOKBACK_DAYS
             value: ${var.default_lookback_days}
           - name: CE_MAX_LOOKBACK_DAYS

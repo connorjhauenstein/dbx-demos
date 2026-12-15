@@ -5,6 +5,11 @@ import { expandSql, type Loader } from './expand-sql';
 //   cost_lines      one row per cost line (the same lines the live queries compute), with per-query attributes
 //   cost_reconcile  per-day billed total, computed from billing independently of cost_lines
 //   cost_names      job / warehouse / pipeline / cluster / app / notebook names
+//   cost_owners     who owns each table's cost (owner tag, else schema tag, else UC owner)
+//   cost_job_runs   how each job run ended (succeeded, failed, cancelled)
+//   cost_billing_check  raw DBUs per workspace and day, straight from billing (the independent half of the match check)
+//   cost_query_status   warehouse queries that failed or were canceled
+//   cost_usage_snapshot this run's copy of the usage rows it reads (so every table sees the same rows)
 // The pipeline SQL is the live partials, so the two modes cannot drift apart.
 
 const IDENT = /^(?!.*--)[A-Za-z0-9_-]+$/; // no "--" (SQL comment) even though it would sit inside backticks
@@ -32,10 +37,14 @@ export const LINE_COLUMNS = [
 const PIPELINE = 'WITH\n-- @include billed\n,\n-- @include wh_queries\n,\n-- @include q_hour_weight\n,\n-- @include wh_alloc\n,\n-- @include cost_lines\n';
 const BILLED_ONLY = 'WITH\n-- @include billed\n';
 const NAMES = 'WITH\n-- @include names\n';
+const OWNERS = 'WITH\n-- @include owners\n';
+const JOB_RUNS = 'WITH\n-- @include job_runs\n';
+const BILLING_CHECK = 'WITH\n-- @include billing_check\n';
+const QUERY_STATUS = 'WITH\n-- @include query_status\n';
 
 /** Job parameters (strings) that the generated SQL expects. */
 export const JOB_PARAMETER_NAMES = [
-  'workspace_ids', 'discount_pct', 'hierarchy_levels', 'tag_aliases', 'warehouse_split_chain', 'path_json', 'product', 'backfill_days', 'refresh_days',
+  'workspace_ids', 'discount_pct', 'hierarchy_levels', 'tag_aliases', 'warehouse_split_chain', 'path_json', 'product', 'backfill_days', 'refresh_days', 'table_owner_tag',
 ];
 
 // The app derives these from CE_HIERARCHY_LEVELS / CE_TAG_ALIASES / CE_WAREHOUSE_SPLIT_CHAIN in server/config.ts. The job gets
@@ -50,6 +59,10 @@ export function buildRefreshStatements(load: Loader, schema: string): string[] {
   const lines = `${s}.cost_lines`;
   const recon = `${s}.cost_reconcile`;
   const names = `${s}.cost_names`;
+  const owners = `${s}.cost_owners`;
+  const runs = `${s}.cost_job_runs`;
+  const check = `${s}.cost_billing_check`;
+  const qstatus = `${s}.cost_query_status`;
   const expand = (src: string) => expandSql(src, load).replace(/^-- @param .*\n/gm, '').trim();
   // The date window: backfill when this table is empty, otherwise the last few days (billing restates recent days),
   // widened to reach back to the newest stored day when the job has been paused or failing for longer than that.
@@ -64,6 +77,10 @@ export function buildRefreshStatements(load: Loader, schema: string): string[] {
     .replace(/:split_chain_json\b/g, `(${CHAIN_EXPR})`)
     // Tables store list prices plus the contract-priced share; the app applies the price basis when it reads them.
     .replace(/:basis\b/g, "'list'");
+  // The lines, the bill and the check all read one copy of the usage taken at the start of the run: billing rows land
+  // while the job runs, and reading the live table would give each statement different rows (so lines != bill).
+  const usage = `${s}.cost_usage_snapshot`;
+  const fromSnapshot = (sql: string) => sql.replace(/FROM system\.billing\.usage\b/g, `FROM ${usage}`);
   const cols = LINE_COLUMNS.join(', ');
 
   const pipeline = expand(PIPELINE);
@@ -72,9 +89,20 @@ export function buildRefreshStatements(load: Loader, schema: string): string[] {
 
   return [
     `CREATE TABLE IF NOT EXISTS ${lines} CLUSTER BY (usage_date, workspace_id) AS\n${windowed(pipeline, fromExpr(null))}\nSELECT ${cols} FROM cost_lines WHERE 1 = 0`,
-    `INSERT INTO ${lines} REPLACE USING (usage_date)\n${windowed(pipeline, fromExpr(lines))}\nSELECT ${cols} FROM cost_lines WHERE usage_date >= (${fromExpr(lines)})`,
     `CREATE TABLE IF NOT EXISTS ${recon} CLUSTER BY (usage_date, workspace_id) AS\n${windowed(billed, fromExpr(null))}\n${reconSelect} HAVING 1 = 0`,
-    `INSERT INTO ${recon} REPLACE USING (usage_date)\n${windowed(billed, fromExpr(recon))}\n${reconSelect}`,
+    `CREATE TABLE IF NOT EXISTS ${check} CLUSTER BY (usage_date, workspace_id) AS\n${windowed(expand(BILLING_CHECK), fromExpr(null))}\nSELECT * FROM billing_check WHERE 1 = 0`,
+    // the copy covers the widest of the three windows below
+    `CREATE OR REPLACE TABLE ${usage} AS\nSELECT * FROM system.billing.usage\nWHERE usage_date BETWEEN least(${fromExpr(lines)}, ${fromExpr(recon)}, ${fromExpr(check)}) AND current_date()\n  AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))`,
+    `INSERT INTO ${lines} REPLACE USING (usage_date)\n${fromSnapshot(windowed(pipeline, fromExpr(lines)))}\nSELECT ${cols} FROM cost_lines WHERE usage_date >= (${fromExpr(lines)})`,
+    `INSERT INTO ${recon} REPLACE USING (usage_date)\n${fromSnapshot(windowed(billed, fromExpr(recon)))}\n${reconSelect}`,
+    `INSERT INTO ${check} REPLACE USING (usage_date)\n${fromSnapshot(windowed(expand(BILLING_CHECK), fromExpr(check)))}\nSELECT * FROM billing_check`,
+    // REPLACE USING fails to resolve on this source (a Spark analyzer error), so: the first run creates the table with the
+    // whole history, later runs REPLACE WHERE the last refresh_days (a query's status does not change once it ends).
+    `CREATE TABLE IF NOT EXISTS ${qstatus} CLUSTER BY (usage_date, workspace_id) AS\n${windowed(expand(QUERY_STATUS), 'date_sub(current_date(), CAST(:backfill_days AS INT))')}\nSELECT * FROM query_status`,
+    `INSERT INTO ${qstatus} REPLACE WHERE usage_date >= date_sub(current_date(), CAST(:refresh_days AS INT))\n${windowed(expand(QUERY_STATUS), 'date_sub(current_date(), CAST(:refresh_days AS INT))')}\nSELECT * FROM query_status WHERE usage_date >= date_sub(current_date(), CAST(:refresh_days AS INT))`,
     `CREATE OR REPLACE TABLE ${names} AS\n${expand(NAMES)}\nSELECT workspace_id, resource_type, resource_id, name FROM names`,
+    `CREATE OR REPLACE TABLE ${owners} AS\n${expand(OWNERS)}\nSELECT tbl, owner, owner_source FROM owners`,
+    // run outcomes over the whole stored history, so failed-run costs are known for every day the app can show
+    `CREATE OR REPLACE TABLE ${runs} AS\n${expand(JOB_RUNS).replace(/:date_from\b/g, 'date_sub(current_date(), CAST(:backfill_days AS INT))')}\nSELECT * FROM job_runs`,
   ];
 }

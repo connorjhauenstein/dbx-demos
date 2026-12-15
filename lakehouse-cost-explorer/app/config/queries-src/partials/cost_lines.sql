@@ -4,14 +4,8 @@ cost_lines_list AS (
   FROM (
     SELECT
       b.workspace_id, b.usage_date, b.hr, b.product,
-      CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
-           WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
-           WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
-           WHEN b.md.app_id IS NOT NULL THEN 'app'
-           WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
-           WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
-           ELSE 'product' END AS resource_type,
-      coalesce(b.md.job_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id, b.md.notebook_id, b.product) AS resource_id,
+      {{resource_type b}} AS resource_type,
+      {{resource_id b}} AS resource_id,
       coalesce(b.md.job_run_id, b.sku_name) AS child_id,
       CAST(NULL AS STRING) AS statement_id,
       CAST(NULL AS STRING) AS driving_job_id,

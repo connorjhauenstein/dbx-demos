@@ -81,6 +81,12 @@ describe('resourceName', () => {
     expect(resourceName('endpoint', 'my-endpoint', 'my-endpoint')).toEqual({ text: 'my-endpoint', tail: undefined });
     expect(resourceName('product', 'LAKEBASE', 'LAKEBASE')).toEqual({ text: 'LAKEBASE', tail: undefined });
   });
+  it('names Genie surfaces, and labels agents by id', () => {
+    expect(resourceName('genie', 'GENIE_CODE', 'GENIE_CODE')).toEqual({ text: 'Genie Code' });
+    expect(resourceName('genie', '01f1ec5253ac1bc8', '01f1ec5253ac1bc8').text).toBe('Genie agent');
+  });
+  it('says "Unnamed Lakebase project" when the audit log has no name for it', () =>
+    expect(resourceName('lakebase', 'f3b60548-e27b', 'f3b60548-e27b').text).toBe('Unnamed Lakebase project'));
   it('shows a notebook by file name, with the path on hover', () =>
     expect(resourceName('notebook', '/Users/a@b.com/demo/Runbook', '118')).toEqual({ text: 'Runbook', hint: '/Users/a@b.com/demo/Runbook' }));
 });
@@ -109,4 +115,9 @@ describe('runLabel', () => {
     expect(runLabel('ENTERPRISE_JOBS_COMPUTE', '2026-12-03 14:00:00')).toEqual({ text: 'ENTERPRISE_JOBS_COMPUTE' });
     expect(runLabel('123', null)).toEqual({ text: '123' });
   });
+});
+
+describe('labelForSplitKey with prefixed tag keys', () => {
+  it('splits at the first ": " so a key like data:cost_service stays whole', () =>
+    expect(labelForSplitKey('data:cost_service: ads')).toEqual({ label: 'data:cost_service · ads', kind: 'tag' }));
 });

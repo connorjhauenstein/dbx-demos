@@ -171,8 +171,9 @@ wh_share AS (
     ON t.workspace_id = h.workspace_id AND t.warehouse_id = h.warehouse_id AND t.hr = h.hr AND t.tw > 0
   JOIN q_hour_weight q
     ON q.workspace_id = h.workspace_id AND q.warehouse_id = h.warehouse_id AND q.hr = h.hr
+  -- hours Databricks attributes at $0 in total (cached or metadata-only queries) use the estimate too, as Idle does
   LEFT JOIN native_wh_hour nw
-    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr
+    ON nw.workspace_id = h.workspace_id AND nw.warehouse_id = h.warehouse_id AND nw.hr = h.hr AND nw.usd > 0
   WHERE nw.hr IS NULL
   UNION ALL
   SELECT h.workspace_id, h.warehouse_id, h.hr, h.product, h.sku_name, n.statement_id, 'attributed', n.usd / greatest(h.hour_usd, nw.usd)
@@ -214,14 +215,26 @@ cost_lines_list AS (
   FROM (
     SELECT
       b.workspace_id, b.usage_date, b.hr, b.product,
-      CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
-           WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
-           WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
-           WHEN b.md.app_id IS NOT NULL THEN 'app'
-           WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
-           WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
-           ELSE 'product' END AS resource_type,
-      coalesce(b.md.job_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id, b.md.notebook_id, b.product) AS resource_id,
+      -- Which resource a billing row is for (with m_resource_id): the first id billing records, in this order. Adding a product
+-- with its own id = one line here and in m_resource_id (then rebuild the stored history). No id: one line per product.
+CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
+     WHEN b.md.warehouse_id IS NOT NULL THEN 'warehouse'
+     WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
+     WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
+     WHEN b.md.app_id IS NOT NULL THEN 'app'
+     WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
+     WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
+     WHEN b.md.project_id IS NOT NULL THEN 'lakebase'
+     WHEN b.md.genie IS NOT NULL THEN 'genie'
+     WHEN b.md.ai_runtime_workload_id IS NOT NULL THEN 'ai_runtime'
+     WHEN b.md.table_id IS NOT NULL THEN 'table'
+     WHEN b.md.schema_id IS NOT NULL THEN 'schema'
+     WHEN b.md.catalog_id IS NOT NULL THEN 'catalog'
+     ELSE 'product' END AS resource_type,
+      -- The id that goes with m_resource_type (same order). Genie: the agent, else the surface (GENIE_CODE, GENIE_ONE, ...).
+coalesce(b.md.job_id, b.md.warehouse_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id,
+         b.md.notebook_id, b.md.project_id, b.md.genie.agent_id, b.md.genie.surface, b.md.ai_runtime_workload_id,
+         b.md.table_id, b.md.schema_id, b.md.catalog_id, b.product) AS resource_id,
       coalesce(b.md.job_run_id, b.sku_name) AS child_id,
       CAST(NULL AS STRING) AS statement_id,
       CAST(NULL AS STRING) AS driving_job_id,
@@ -351,6 +364,19 @@ in_scope AS (
     AND (:sku = '' OR coalesce(sku_name, '') = :sku)
 )
 ,
+-- Warehouse queries that did not finish (failed or canceled), with the start of their error. Every other query finished.
+-- Only the exceptions are kept, so this stays small. Deployed apps read the refresh job's copy (query_status_mat).
+query_status AS (
+  -- grouped (one row per statement): also what lets the refresh job's REPLACE USING write it
+  SELECT workspace_id, to_date(start_time) AS usage_date, statement_id,
+         max(execution_status) AS execution_status, max(left(error_message, 300)) AS error_message
+  FROM system.query.history
+  WHERE start_time >= CAST(:date_from AS TIMESTAMP) - INTERVAL 1 DAY AND to_date(start_time) <= CAST(:date_to AS DATE)
+    AND execution_status IN ('FAILED', 'CANCELED')
+    AND (:workspace_ids = '*' OR array_contains(split(:workspace_ids, ','), workspace_id))
+  GROUP BY 1, 2, 3
+)
+,
 st AS (
   SELECT workspace_id, statement_id, sum(usd) AS usd, sum(dbus) AS dbus,
          max(statement_label) AS statement_label, max(executed_by) AS executed_by, min(start_time) AS start_time,
@@ -364,12 +390,16 @@ ranked AS (
   SELECT s.*, row_number() OVER (ORDER BY s.usd DESC) AS rn
   FROM st s
 )
-SELECT statement_id AS key, statement_label AS label, usd, dbus, CAST(1 AS BIGINT) AS n,
-       executed_by, CAST(start_time AS STRING) AS start_time, task_ms, client_application, cost_source
-FROM ranked WHERE rn <= 200
+SELECT r.statement_id AS key, r.statement_label AS label, r.usd, r.dbus, CAST(1 AS BIGINT) AS n,
+       r.executed_by, CAST(r.start_time AS STRING) AS start_time, r.task_ms, r.client_application, r.cost_source,
+       coalesce(qs.execution_status, 'FINISHED') AS status, qs.error_message
+FROM ranked r
+LEFT JOIN query_status qs ON qs.workspace_id = r.workspace_id AND qs.statement_id = r.statement_id
+WHERE r.rn <= 200
 UNION ALL
 SELECT '__more__', concat('+ ', count(*), ' more queries'), sum(usd), sum(dbus), CAST(count(*) AS BIGINT),
-       CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS BIGINT), CAST(NULL AS STRING), CAST(NULL AS STRING)
+       CAST(NULL AS STRING), CAST(NULL AS STRING), CAST(NULL AS BIGINT), CAST(NULL AS STRING), CAST(NULL AS STRING),
+       CAST(NULL AS STRING), CAST(NULL AS STRING)
 FROM ranked WHERE rn > 200 HAVING count(*) > 0
 -- the capped remainder row always sorts last
 ORDER BY CASE WHEN key = '__more__' THEN 1 ELSE 0 END, usd DESC

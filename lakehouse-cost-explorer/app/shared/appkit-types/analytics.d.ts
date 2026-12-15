@@ -5,6 +5,59 @@ import type { SQLTypeMarker, SQLStringMarker, SQLNumberMarker, SQLBooleanMarker,
 
 declare module "@databricks/appkit-ui/react" {
   interface QueryRegistry {
+    failed_runs: {
+        name: "failed_runs";
+        parameters: {
+          /** DATE - use sql.date() */
+          date_from: SQLDateMarker;
+          /** DATE - use sql.date() */
+          date_to: SQLDateMarker;
+          /** STRING - use sql.string() */
+          workspace_ids: SQLStringMarker;
+          /** STRING - use sql.string() */
+          basis: SQLStringMarker;
+          /** DOUBLE - use sql.double() */
+          discount_pct: SQLNumberMarker;
+          /** STRING - use sql.string() */
+          levels_json: SQLStringMarker;
+          /** STRING - use sql.string() */
+          split_chain_json: SQLStringMarker;
+          /** STRING - use sql.string() */
+          path_json: SQLStringMarker;
+          /** STRING - use sql.string() */
+          product: SQLStringMarker;
+          /** STRING - use sql.string() */
+          sku: SQLStringMarker;
+        };
+        result: Array<{
+          /** @sqlType STRING */
+          key: string;
+          /** @sqlType STRING */
+          label: string;
+          /** ID of the Workspace this usage was associated with */
+          workspace_id: string;
+          /** @sqlType STRING */
+          resource_id: string;
+          /** @sqlType STRING */
+          run_id: string;
+          /** @sqlType STRING */
+          result_state: string;
+          /** @sqlType STRING */
+          termination_code: string;
+          /** @sqlType STRING */
+          run_start: string;
+          /** @sqlType DOUBLE */
+          minutes: number;
+          /** @sqlType DOUBLE */
+          usd: number;
+          /** @sqlType DOUBLE */
+          failed_usd: number;
+          /** @sqlType BIGINT */
+          failed_runs: number;
+          /** @sqlType DOUBLE */
+          cancelled_usd: number;
+        }>;
+      };
     inflight: {
         name: "inflight";
         parameters: {
@@ -91,6 +144,8 @@ declare module "@databricks/appkit-ui/react" {
           n: number;
           /** @sqlType STRING */
           first_hr: string;
+          /** @sqlType STRING */
+          result_state: string;
         }>;
       };
     probe_access_table_lineage: {
@@ -226,6 +281,41 @@ declare module "@databricks/appkit-ui/react" {
           n: number;
         }>;
       };
+    product_level: {
+        name: "product_level";
+        parameters: {
+          /** DATE - use sql.date() */
+          date_from: SQLDateMarker;
+          /** DATE - use sql.date() */
+          date_to: SQLDateMarker;
+          /** STRING - use sql.string() */
+          workspace_ids: SQLStringMarker;
+          /** STRING - use sql.string() */
+          basis: SQLStringMarker;
+          /** DOUBLE - use sql.double() */
+          discount_pct: SQLNumberMarker;
+          /** STRING - use sql.string() */
+          levels_json: SQLStringMarker;
+          /** STRING - use sql.string() */
+          split_chain_json: SQLStringMarker;
+          /** STRING - use sql.string() */
+          path_json: SQLStringMarker;
+          /** STRING - use sql.string() */
+          product: SQLStringMarker;
+          /** STRING - use sql.string() */
+          sku: SQLStringMarker;
+        };
+        result: Array<{
+          /** The product that originated the usage. Some products can be billed as different SKUs. For possible values, see [View information about the product associated with the usage](https://docs.databricks.com/en/admin/system-tables/billing.html#features). */
+          key: string;
+          /** The product that originated the usage. Some products can be billed as different SKUs. For possible values, see [View information about the product associated with the usage](https://docs.databricks.com/en/admin/system-tables/billing.html#features). */
+          label: string;
+          /** @sqlType DOUBLE */
+          usd: number;
+          /** @sqlType DOUBLE */
+          total_usd: number;
+        }>;
+      };
     resource_children: {
         name: "resource_children";
         parameters: {
@@ -359,6 +449,10 @@ declare module "@databricks/appkit-ui/react" {
           client_application: string;
           /** @sqlType STRING */
           cost_source: string;
+          /** @sqlType STRING */
+          status: string;
+          /** @sqlType STRING */
+          error_message: string;
         }>;
       };
     summary: {
@@ -396,6 +490,59 @@ declare module "@databricks/appkit-ui/react" {
           unpriced_dbus: number;
           /** @sqlType STRING */
           billed_through: string;
+          /** @sqlType DOUBLE */
+          raw_dbus: number;
+          /** @sqlType DOUBLE */
+          lines_dbus: number;
+        }>;
+      };
+    table_upstream: {
+        name: "table_upstream";
+        parameters: {
+          /** DATE - use sql.date() */
+          date_from: SQLDateMarker;
+          /** DATE - use sql.date() */
+          date_to: SQLDateMarker;
+          /** STRING - use sql.string() */
+          workspace_ids: SQLStringMarker;
+          /** STRING - use sql.string() */
+          basis: SQLStringMarker;
+          /** DOUBLE - use sql.double() */
+          discount_pct: SQLNumberMarker;
+          /** STRING - use sql.string() */
+          levels_json: SQLStringMarker;
+          /** STRING - use sql.string() */
+          split_chain_json: SQLStringMarker;
+          /** STRING - use sql.string() */
+          path_json: SQLStringMarker;
+          /** STRING - use sql.string() */
+          product: SQLStringMarker;
+          /** STRING - use sql.string() */
+          sku: SQLStringMarker;
+          /** STRING - use sql.string() */
+          table_name: SQLStringMarker;
+        };
+        result: Array<{
+          /** @sqlType STRING */
+          key: string;
+          /** @sqlType STRING */
+          label: string;
+          /** @sqlType STRING */
+          feeds: string;
+          /** @sqlType INT */
+          depth: number;
+          /** @sqlType DOUBLE */
+          usd: number;
+          /** @sqlType DOUBLE */
+          write_usd: number;
+          /** @sqlType DOUBLE */
+          po_usd: number;
+          /** @sqlType DOUBLE */
+          monitoring_usd: number;
+          /** @sqlType DOUBLE */
+          storage_usd: number;
+          /** @sqlType STRING */
+          writers_json: string;
         }>;
       };
     table_writers: {
@@ -421,8 +568,6 @@ declare module "@databricks/appkit-ui/react" {
           product: SQLStringMarker;
           /** STRING - use sql.string() */
           sku: SQLStringMarker;
-          /** DOUBLE - use sql.double() */
-          storage_usd_per_gb_month: SQLNumberMarker;
           /** STRING - use sql.string() */
           table_name: SQLStringMarker;
         };
@@ -460,8 +605,8 @@ declare module "@databricks/appkit-ui/react" {
           product: SQLStringMarker;
           /** STRING - use sql.string() */
           sku: SQLStringMarker;
-          /** DOUBLE - use sql.double() */
-          storage_usd_per_gb_month: SQLNumberMarker;
+          /** STRING - use sql.string() */
+          table_owner_tag: SQLStringMarker;
         };
         result: Array<{
           /** @sqlType STRING */
@@ -486,6 +631,10 @@ declare module "@databricks/appkit-ui/react" {
           n_writers: number;
           /** @sqlType DOUBLE */
           monitoring_usd: number;
+          /** @sqlType STRING */
+          owner: string;
+          /** @sqlType STRING */
+          owner_source: string;
         }>;
       };
     tag_children: {
@@ -556,6 +705,8 @@ declare module "@databricks/appkit-ui/react" {
           split_key: SQLStringMarker;
           /** STRING - use sql.string() */
           search: SQLStringMarker;
+          /** STRING - use sql.string() */
+          status: SQLStringMarker;
         };
         result: Array<{
           /** @sqlType STRING */
@@ -586,6 +737,10 @@ declare module "@databricks/appkit-ui/react" {
           dbus: number;
           /** @sqlType STRING */
           cost_source: string;
+          /** @sqlType STRING */
+          status: string;
+          /** @sqlType STRING */
+          error_message: string;
         }>;
       };
     top_resources: {

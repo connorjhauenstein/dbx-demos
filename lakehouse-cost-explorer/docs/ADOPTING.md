@@ -61,8 +61,8 @@ This one file drives the bundle and Terraform (`deploy.sh` passes its values on)
 | `hierarchy_levels` | `[]` | JSON array of tag keys, top level first |
 | `tag_aliases` | `{}` | Alternate key spellings per level |
 | `warehouse_split_chain` | levels, `@@dbt_model_name`, client, user | How shared warehouses split |
-| `price_basis` / `discount_pct` | `list` / `0` | Net mode applies your discount |
-| `storage_usd_per_gb_month` | `0.023` | Your cloud storage price (not in Databricks billing) |
+| `discount_pct` | `0` | Flat discount for SKUs without a contract price (see *Pricing*) |
+| `table_owner_tag` | `cost_owner` | Unity Catalog tag naming a table's cost owner (on the table, else its schema); tables without it show their UC owner |
 | `default_lookback_days` / `max_lookback_days` | `30` / `90` | Date range |
 | `refresh_cron` | `0 5 * * * ?` | When the refresh job runs (Quartz); hourly by default |
 | `backfill_days` | `180` | History the first run loads. Keep it at least twice `max_lookback_days` |
@@ -226,12 +226,11 @@ warehouse (~2 s warm, up to ~15 s if it has gone to sleep).
 
 ## How the numbers are computed
 
-- **Dollars.** Billed DBUs × a price from the system tables. SKUs with no list price are shown as "Unpriced DBU", never
-  as $0.
-  - *List price:* the sticker price, `pricing.default` in `system.billing.list_prices`.
-  - *Discounted price* (<a id="pricing"></a>Pricing): your contract price from `system.billing.account_prices` for every
-    SKU that has one. For the rest, the promotional price (`pricing.effective_list`) less `discount_pct`. So with contract
-    pricing in place, leave `discount_pct` at 0. To see which spend has no contract price:
+- **Dollars** (<a id="pricing"></a>Pricing) are billed DBUs × your account's own price: the contract price from
+  `system.billing.account_prices` for every SKU that has one, and for the rest the promotional list price
+  (`pricing.effective_list` in `system.billing.list_prices`) less `discount_pct`. The app never shows sticker prices. SKUs
+  with no price in `list_prices` are shown as "Unpriced DBU", never as $0. With contract pricing in place, leave
+  `discount_pct` at 0. To see which spend has no contract price:
     ```sql
     SELECT u.sku_name, round(sum(u.usage_quantity), 1) AS dbus
     FROM system.billing.usage u
@@ -263,8 +262,11 @@ warehouse (~2 s warm, up to ~15 s if it has gone to sleep).
   - *Predictive optimization:* the daily PO bill, split across tables by their operation DBUs.
   - *Monitoring:* data quality monitoring and data classification bill per table, schema or catalog
     (`cost_lines.uc_object`). A schema's charge goes evenly to the tables monitored in it, a catalog's to its tables.
-  - *Storage (estimated):* `active_bytes` × `storage_usd_per_gb_month`. Cloud storage is billed by AWS, not Databricks,
-    so this is a list-price estimate; see [AWS_STORAGE_COSTS.md](AWS_STORAGE_COSTS.md) for the path to real S3 cost.
+  - *What powers it* (in a table's panel): the tables upstream of it in lineage, up to 5 levels, each with its own cost
+    and top writers. Context only: upstream cost is never added to the table's own cost, so nothing is counted twice.
+  - *Storage:* not included. Cloud storage is billed by AWS, not Databricks, and the app shows no estimated dollars. The
+    table's size (`active_bytes`) is shown. Real S3 cost plugs in at one place, `partials/storage_cost.sql`; the Storage
+    column appears once it returns cost. See [AWS_STORAGE_COSTS.md](AWS_STORAGE_COSTS.md).
 - **Freshness.** Billing lags by a few hours; the header shows "Billing data through …".
   While today's billing is still landing, panels cached a few minutes apart (summary vs. tree) can differ by a few
   dollars for today. Closed days reconcile exactly.
@@ -273,7 +275,14 @@ warehouse (~2 s warm, up to ~15 s if it has gone to sleep).
 
 ## Changing cost logic
 
-All cost semantics are SQL in `app/config/queries-src/`. After editing:
+All cost semantics are SQL in `app/config/queries-src/`.
+
+**A new Databricks product** is counted and priced as soon as it bills, but Explore shows it as one line per product
+until its resource id is mapped. The Setup check page lists that spend ("Spend without a resource breakdown"). To map it,
+add one line to `partials/m_resource_type.sql` and the matching id to `partials/m_resource_id.sql` (same position), a
+label in `client/src/data/labels.ts`, and, if a system table names it, a source in `partials/names.sql`.
+
+After editing:
 
 1. `npm run queries:build` regenerates `config/queries/` (the reference queries used by tests and local development).
 2. Restage and redeploy (`npm run deploy:stage -- --mat-schema=...`, `bundle deploy`, `bundle run app`). That also updates the

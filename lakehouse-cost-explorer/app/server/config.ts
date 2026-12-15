@@ -13,9 +13,8 @@ export type AppConfig = {
   workspaceIds: string[];
   levels: Level[];
   splitChain: string[];
-  priceBasis: 'list' | 'net';
   discountPct: number;
-  storageUsdPerGbMonth: number;
+  tableOwnerTag: string;
   defaultLookbackDays: number;
   maxLookbackDays: number;
   cacheTtlSeconds: number;
@@ -27,8 +26,10 @@ export type AppConfig = {
 
 type Env = Record<string, string | undefined>;
 
-const TAG_KEY = z.string().trim().regex(/^[^,:\\]{1,128}$/, 'tag keys are 1-128 chars without , : or \\');
-const CHAIN_ENTRY = z.string().regex(/^(tag:[^,:\\]{1,128}|client_application|executed_by)$/, 'entries must be tag:<key>, client_application or executed_by');
+// Tag keys come from customers' own tagging (e.g. "data:cost_function"): any single line up to 255 characters. Keys are
+// passed to SQL as parameters and matched case-insensitively, never spliced into SQL text, so no character is unsafe.
+const TAG_KEY = z.string().trim().regex(/^[^\r\n]{1,255}$/, 'tag keys are 1-255 characters on one line');
+const CHAIN_ENTRY = z.string().regex(/^(tag:[^\r\n]{1,255}|client_application|executed_by)$/, 'entries must be tag:<key>, client_application or executed_by');
 const WORKSPACE_IDS = z.string().trim().regex(/^(\*|\d+(\s*,\s*\d+)*)$/, 'must be "*" or comma-separated numeric workspace ids');
 
 function check<T>(schema: z.ZodType<T>, value: unknown, name: string): T {
@@ -87,15 +88,15 @@ export function loadConfig(env: Env = process.env): AppConfig {
 
   return {
     appTitle: check(z.string().min(1).max(60), env.CE_APP_TITLE?.trim() || 'Lakehouse Cost Explorer', 'CE_APP_TITLE'),
-    theme: check(z.string().regex(/^[a-z0-9-]+$/, 'lowercase letters, digits and hyphens'), env.CE_THEME?.trim() || 'databricks', 'CE_THEME'),
+    theme: check(z.string().regex(/^[a-z0-9_-]+$/, 'lowercase letters, digits, hyphens and underscores'), env.CE_THEME?.trim() || 'databricks', 'CE_THEME'),
     workspaceHost: (host.startsWith('http') ? host : `https://${host}`).replace(/\/+$/, ''),
     servicePrincipalId: env.DATABRICKS_CLIENT_ID?.trim() || null,
     workspaceIds,
     levels,
     splitChain,
-    priceBasis: check(z.enum(['list', 'net']), env.CE_PRICE_BASIS?.trim() || 'list', 'CE_PRICE_BASIS'),
     discountPct: number(env, 'CE_DISCOUNT_PCT', 0, 0, 100),
-    storageUsdPerGbMonth: number(env, 'CE_STORAGE_USD_PER_GB_MONTH', 0.023, 0, 10),
+    // Unity Catalog tag naming a table's cost owner ('' = Unity Catalog owners only)
+    tableOwnerTag: env.CE_TABLE_OWNER_TAG?.trim() ? check(TAG_KEY, env.CE_TABLE_OWNER_TAG, 'CE_TABLE_OWNER_TAG') : '',
     defaultLookbackDays,
     maxLookbackDays,
     cacheTtlSeconds: number(env, 'CE_CACHE_TTL_SECONDS', 3600, 60, 86400, true),

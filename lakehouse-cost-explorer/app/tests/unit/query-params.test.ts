@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { baseQueryParams, childQueryParams, tablesQueryParams } from '../../shared/cost/query-params';
+import { baseQueryParams, childQueryParams, tablesQueryParams, tablesListParams } from '../../shared/cost/query-params';
 
 const cfg = {
-  discountPct: 12, storageUsdPerGbMonth: 0.023,
+  discountPct: 12, tableOwnerTag: '',
   queryParams: { workspace_ids: '1,2', levels_json: '[["a"]]', split_chain_json: '["tag:a"]' },
 };
 const f = { from: '2026-10-14', to: '2026-11-12', ws: '', basis: 'list' as const };
@@ -25,8 +25,9 @@ describe('shared query params (cache keys depend on exact JSON)', () => {
     expect(Object.keys(childQueryParams(cfg, f, { path: ['x'], product: '', extra: { resource_type: 'job', resource_id: 'j' } })))
       .toEqual(['date_from', 'date_to', 'workspace_ids', 'basis', 'discount_pct', 'levels_json', 'split_chain_json', 'path_json', 'product', 'sku', 'resource_type', 'resource_id']);
   });
-  it('adds the storage rate for tables queries', () => {
-    expect(tablesQueryParams(cfg, f).storage_usd_per_gb_month).toEqual({ __sql_type: 'DOUBLE', value: '0.023' });
+  it('sends no storage price: storage dollars only come from the cloud bill', () => {
+    expect(tablesQueryParams(cfg, f)).not.toHaveProperty('storage_usd_per_gb_month');
+    expect(tablesListParams(cfg, f).table_owner_tag).toEqual({ __sql_type: 'STRING', value: '' });
   });
 });
 

@@ -1,20 +1,19 @@
 import { clampRange, priorRange } from './range';
 import {
-  baseQueryParams, childQueryParams, NO_QUERY_FILTER, scopeQueryParams, tablesQueryParams, topQueriesParams, topResourcesParams, trendQueryParams, type ParamConfig,
+  baseQueryParams, childQueryParams, NO_QUERY_FILTER, scopeQueryParams, tablesListParams, topQueriesParams, topResourcesParams, trendQueryParams, type ParamConfig,
 } from './query-params';
 
 export type WarmConfig = ParamConfig & {
   levels: unknown[];
   defaultLookbackDays: number;
   maxLookbackDays: number;
-  priceBasis: 'list' | 'net';
 };
 export type WarmTarget = { key: string; body: string };
 
 /** The queries a first visit to the Overview, Explore and Tables screens issues, with byte-identical request bodies. */
 export function prewarmTargets(cfg: WarmConfig, today = new Date()): WarmTarget[] {
   const { from, to } = clampRange(null, null, cfg.defaultLookbackDays, cfg.maxLookbackDays, today);
-  const f = { from, to, ws: '', basis: cfg.priceBasis };
+  const f = { from, to, ws: '', basis: 'net' as const };
   const body = (parameters: object) => JSON.stringify({ parameters, format: 'JSON_ARRAY' });
   const root = { path: [], product: '', extra: {} };
   return [
@@ -23,7 +22,7 @@ export function prewarmTargets(cfg: WarmConfig, today = new Date()): WarmTarget[
     // mirrors childQueryFor(TAG_ROOT) / childQueryFor(PRODUCT_ROOT) in client/src/data/nodes.ts (parity is unit-tested)
     { key: cfg.levels.length > 0 ? 'tag_children' : 'resource_children', body: body(childQueryParams(cfg, f, root)) },
     { key: 'product_children', body: body(childQueryParams(cfg, f, root)) },
-    { key: 'tables', body: body(tablesQueryParams(cfg, f)) },
+    { key: 'tables', body: body(tablesListParams(cfg, f)) },
     // Overview: prior-period summary (for "vs prior"), Top warehouses, Top jobs, Top queries
     { key: 'summary', body: body({ ...baseQueryParams(cfg, { ...f, ...priorRange(from, to) }), ...scopeQueryParams([], '') }) },
     { key: 'top_resources', body: body(topResourcesParams(cfg, f, 'warehouse')) },

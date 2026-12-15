@@ -8,6 +8,12 @@ const RESOURCE: Record<string, { label: string; icon: ResourceIcon }> = {
   endpoint: { label: 'Serving endpoint', icon: 'endpoint' },
   cluster: { label: 'Cluster', icon: 'cluster' },
   notebook: { label: 'Notebook', icon: 'notebook' },
+  lakebase: { label: 'Lakebase project', icon: 'product' },
+  genie: { label: 'Genie', icon: 'product' },
+  ai_runtime: { label: 'AI Runtime workload', icon: 'product' },
+  table: { label: 'Table', icon: 'product' },
+  schema: { label: 'Schema', icon: 'product' },
+  catalog: { label: 'Catalog', icon: 'product' },
   product: { label: 'Product', icon: 'product' },
 };
 
@@ -61,13 +67,20 @@ export const tailFor = (label: string, id: unknown) => (typeof id === 'string' &
 export const workspaceLabel = (id: string, name?: string | null) => (name ? `${name} · ${idTail(id)}` : id);
 
 /** The resource types whose ids get a name from the system tables (endpoint ids are already names; products have no id). */
-const NAMED: Record<string, string> = { job: 'job', warehouse: 'warehouse', pipeline: 'pipeline', cluster: 'cluster', app: 'app', notebook: 'notebook' };
+const NAMED: Record<string, string> = {
+  job: 'job', warehouse: 'warehouse', pipeline: 'pipeline', cluster: 'cluster', app: 'app', notebook: 'notebook',
+  lakebase: 'Lakebase project', ai_runtime: 'AI Runtime workload', table: 'table', schema: 'schema', catalog: 'catalog',
+};
 
 /**
  * How a resource reads: its name and id tail. When no system table names it (the label is still its id), "Unnamed pipeline · …6edc"
  * with the id in `hint`. Notebooks show the file name, with the full path in `hint`.
  */
 export function resourceName(type: string, label: string, id: unknown): { text: string; tail?: string; hint?: string } {
+  // Genie bills by surface (GENIE_CODE, GENIE_ONE, ...) or, for Genie agents, by agent id (no system table names them)
+  if (type === 'genie' && label === id && typeof id === 'string') {
+    return /^[A-Z_]+$/.test(id) ? { text: productLabel(id) } : { text: 'Genie agent', tail: idTail(id), hint: `Genie agent ${id}` };
+  }
   if (NAMED[type] && typeof id === 'string' && id !== '' && label === id) {
     return { text: `Unnamed ${NAMED[type]}`, tail: idTail(id), hint: `${id} · no name in the system tables (it was deleted, or its workspace was)` };
   }

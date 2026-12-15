@@ -25,15 +25,8 @@ wm_p AS (
 billed_r AS (
   -- both prices: list, and discounted (contract price where the SKU has one, else promotional less the flat discount)
   SELECT b.*, b.c_usd + (b.e_usd - b.c_list_usd) * (1 - CAST(:discount_pct AS DOUBLE) / 100) AS net_usd,
-         CASE WHEN b.md.job_id IS NOT NULL THEN 'job'
-              WHEN b.md.warehouse_id IS NOT NULL THEN 'warehouse'
-              WHEN b.md.dlt_pipeline_id IS NOT NULL THEN 'pipeline'
-              WHEN b.md.endpoint_name IS NOT NULL THEN 'endpoint'
-              WHEN b.md.app_id IS NOT NULL THEN 'app'
-              WHEN b.md.cluster_id IS NOT NULL THEN 'cluster'
-              WHEN b.md.notebook_id IS NOT NULL THEN 'notebook'
-              ELSE 'product' END AS resource_type,
-         coalesce(b.md.job_id, b.md.warehouse_id, b.md.dlt_pipeline_id, b.md.endpoint_name, b.md.app_id, b.md.cluster_id, b.md.notebook_id, b.product) AS resource_id
+         {{resource_type b}} AS resource_type,
+         {{resource_id b}} AS resource_id
   FROM billed_list b
 ),
 -- Jobs: run time since the cutoff (job_run_timeline is minutes behind) x the job's billed $ per run-hour over the history.
